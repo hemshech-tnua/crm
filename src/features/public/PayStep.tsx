@@ -40,7 +40,12 @@ function PayMark() {
   );
 }
 
-export function PayStep({ event: e, payer, token, firstName, expired, onCheck, showLink = true }: {
+/** The payment link for this many people: the pair link for two (when the meeting has one), otherwise the single link. */
+export function payLinkFor(e: Pick<PublicEvent, 'payment_url' | 'pair_payment_url'>, party: number): string | null {
+  return party > 1 && e.pair_payment_url ? e.pair_payment_url : (e.payment_url ?? null);
+}
+
+export function PayStep({ event: e, payer, token, firstName, expired, onCheck, showLink = true, embed = false, partySize = 1, companionName }: {
   event: PublicEvent;
   payer: Payer | null;
   token: string | null;
@@ -51,11 +56,18 @@ export function PayStep({ event: e, payer, token, firstName, expired, onCheck, s
   onCheck: () => Promise<boolean>;
   /** the personal link block (not on the personal page itself) */
   showLink?: boolean;
+  /** the provider's page inside this page (an iframe), with "פתיחה בחלון חדש" beside it */
+  embed?: boolean;
+  /** the registrant and their companion: the pair link and price × 2 */
+  partySize?: number;
+  companionName?: string | null;
 }) {
-  const amount = fmtMoney(e.price);
-  const url = payUrl(e.payment_url ?? '', payer);
-  const prefilled = url !== e.payment_url;
-  const provider = providerName(e.payment_url);
+  const party = partySize > 1 && e.pair_payment_url ? partySize : 1;
+  const link = payLinkFor(e, party) ?? '';
+  const amount = fmtMoney(e.price != null ? Number(e.price) * party : e.price);
+  const url = payUrl(link, payer);
+  const prefilled = url !== link;
+  const provider = providerName(link);
   const [checking, setChecking] = useState(false);
   const [notYet, setNotYet] = useState(false);
   const name = firstName ? `${firstName}, ` : '';
@@ -75,7 +87,9 @@ export function PayStep({ event: e, payer, token, firstName, expired, onCheck, s
         <PayMark />
         <ResultTitle size="step" className="sm:mt-4">עוד צעד אחד: תשלום</ResultTitle>
         <p className="mx-auto mt-1 max-w-sm text-heading text-balance text-ink-soft sm:mt-2">
-          {name}המקום נשמר רק אחרי&nbsp;התשלום.
+          {party > 1
+            ? <>{name}המקומות שלך ושל {companionName || 'מי שמגיע איתך'} נשמרים רק אחרי&nbsp;התשלום.</>
+            : <>{name}המקום נשמר רק אחרי&nbsp;התשלום.</>}
         </p>
       </div>
 
@@ -85,37 +99,72 @@ export function PayStep({ event: e, payer, token, firstName, expired, onCheck, s
         </Notice>
       )}
 
-      {!e.payment_url ? (
+      {!link ? (
         <Notice icon="card">
           למפגש הזה אין תשלום באתר. צוות העמותה ייצור קשר לתיאום התשלום, והמקום יישמר אחריו.
         </Notice>
       ) : (
       <section aria-label="תשלום" className="rounded-[var(--radius-panel)] border-2 border-ink bg-paper p-4 sm:p-5">
-        {/* on a phone the button says it all, and it has to be on the first screen: the heading is for screen readers there */}
-        <h2 className="text-heading font-bold max-sm:sr-only">תשלום בכרטיס אשראי</h2>
-        <ExternalButton href={url} variant="primary" size="lg" cta className="w-full sm:mt-3">
-          לתשלום <span className="num">{amount}</span>
-        </ExternalButton>
-        <BulletList
-          className="mt-3 text-body-sm text-ink"
-          items={[
-            provider
-              ? <>דף התשלום המאובטח של "{provider}" ייפתח בחלון&nbsp;חדש.</>
-              : 'דף התשלום המאובטח ייפתח בחלון\u00a0חדש.',
-            prefilled
-              ? <span className="font-semibold">השם והטלפון כבר ממולאים שם. נשאר להוסיף אימייל לקבלה ולשלם בכרטיס&nbsp;אשראי.</span>
-              : <span className="font-semibold">כותבים שם וטלפון כמו בהרשמה, כדי שנזהה את התשלום, ומשלמים בכרטיס&nbsp;אשראי.</span>,
-            'פרטי האשראי מוזנים בדף המאובטח של חברת התשלום, לא\u00a0אצלנו.',
-            'הקבלה נשלחת אוטומטית.',
-          ]}
-        />
+        {embed ? (
+          <>
+            <h2 className="text-heading font-bold">
+              תשלום <span className="num">{amount}</span>{party > 1 && <span className="text-body font-medium text-ink-soft"> (לשניכם)</span>}
+            </h2>
+            <p className="mt-1 text-body-sm font-semibold text-ink">
+              {prefilled
+                ? 'השם והטלפון כבר ממולאים בטופס. נשאר להוסיף אימייל לקבלה ולשלם בכרטיס\u00a0אשראי.'
+                : 'בטופס התשלום כותבים את אותו מספר טלפון כמו בהרשמה, כדי שנזהה את\u00a0התשלום.'}
+            </p>
+            <div className="mt-3 overflow-hidden rounded-[var(--radius-control)] border border-edge bg-light">
+              <iframe
+                src={url}
+                title={provider ? `דף התשלום המאובטח של ${provider}` : 'דף התשלום המאובטח'}
+                className="block h-[42rem] w-full sm:h-[44rem]"
+                allow="payment"
+                referrerPolicy="strict-origin-when-cross-origin"
+                data-testid="pay-frame"
+              />
+            </div>
+            <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-small text-ink-soft">
+              <span>פרטי האשראי מוזנים בדף המאובטח של חברת התשלום, לא&nbsp;אצלנו.</span>
+              <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center font-semibold text-tide underline underline-offset-4">
+                פתיחה בחלון חדש<span className="sr-only"> (דף התשלום)</span>
+              </a>
+            </p>
+          </>
+        ) : (
+          <>
+            {/* on a phone the button says it all, and it has to be on the first screen: the heading is for screen readers there */}
+            <h2 className="text-heading font-bold max-sm:sr-only">תשלום בכרטיס אשראי</h2>
+            <ExternalButton href={url} variant="primary" size="lg" cta className="w-full sm:mt-3">
+              לתשלום <span className="num">{amount}</span>
+            </ExternalButton>
+            <BulletList
+              className="mt-3 text-body-sm text-ink"
+              items={[
+                provider
+                  ? <>דף התשלום המאובטח של "{provider}" ייפתח בחלון&nbsp;חדש.</>
+                  : 'דף התשלום המאובטח ייפתח בחלון\u00a0חדש.',
+                prefilled
+                  ? <span className="font-semibold">השם והטלפון כבר ממולאים שם. נשאר להוסיף אימייל לקבלה ולשלם בכרטיס&nbsp;אשראי.</span>
+                  : <span className="font-semibold">כותבים שם וטלפון כמו בהרשמה, כדי שנזהה את התשלום, ומשלמים בכרטיס&nbsp;אשראי.</span>,
+                'פרטי האשראי מוזנים בדף המאובטח של חברת התשלום, לא\u00a0אצלנו.',
+                'הקבלה נשלחת אוטומטית.',
+              ]}
+            />
+          </>
+        )}
 
         <div className="mt-4 border-t border-edge pt-3" aria-live="polite" data-testid="pay-status">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <Button size="sm" variant="secondary" busy={checking} onClick={check}>כבר שילמתי</Button>
             <span className="flex items-center gap-2 text-small text-ink-soft">
               {!expired && <span className="text-ink"><Spinner size={14} /></span>}
-              {expired ? 'כבר שילמת? לוחצים "כבר שילמתי" ונבדוק\u00a0שוב.' : 'אחרי התשלום חוזרים לכאן. ההרשמה תאושר בעמוד הזה\u00a0מעצמה.'}
+              {expired
+                ? 'כבר שילמת? לוחצים "כבר שילמתי" ונבדוק\u00a0שוב.'
+                : embed
+                  ? 'אחרי התשלום ההרשמה תאושר כאן\u00a0מעצמה.'
+                  : 'אחרי התשלום חוזרים לכאן. ההרשמה תאושר בעמוד הזה\u00a0מעצמה.'}
             </span>
           </div>
           {notYet && (

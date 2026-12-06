@@ -168,6 +168,7 @@ function LiveCard({ card, back }: { card: Card; back: { to: string; label: strin
               ['גיל', <AgeText key="a" card={card} />],
               ['יום הולדת', card.birth_date ? fmtLongDate(card.birth_date) : null],
               ['עיסוק', card.occupation],
+              ['שירות', card.service_unit],
               ['עדכונים בוואטסאפ', card.consent_updates
                 ? <span className="font-semibold text-ink">יש הסכמה{card.consent_updates_at && <span className="text-muted"> מ־<span className="num">{fmtDate(card.consent_updates_at)}</span></span>}</span>
                 : <span className="text-ink-soft">אין הסכמה (אפשר להתקשר)</span>],

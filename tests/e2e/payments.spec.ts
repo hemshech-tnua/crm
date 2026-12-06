@@ -72,15 +72,17 @@ test('pay first: the submit button opens the payment, the webhook confirms, staf
     await p.getByLabel('עיר מגורים').fill('חיפה');
     await p.getByLabel('גיל').fill('27');
     await p.getByRole('radio', { name: /אינסטגרם/ }).check();
-    // the submit button is the pay button: it names the amount, and nothing stands between it and the payment page
+    // the submit button is the pay button: it names the amount, and the provider's page opens on this same screen
     const submit = p.getByRole('button', { name: /^לתשלום/ });
     await expect(submit).toContainText('20');
     await submit.click();
-    await p.waitForURL((u) => u.href.startsWith(PAY_URL));
-    await expect(p.getByRole('heading', { name: 'דף התשלום של הספק' })).toBeVisible();
+    const frame = p.getByTestId('pay-frame');
+    await expect(frame).toHaveAttribute('src', new RegExp(`^${PAY_URL.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}`));
+    await expect(p.frameLocator('[data-testid="pay-frame"]').getByRole('heading', { name: 'דף התשלום של הספק' })).toBeVisible();
+    await expect(p.getByRole('link', { name: /פתיחה בחלון חדש/ })).toHaveAttribute('target', '_blank');
   };
   await pub.goto(`#/r/${ev!.public_code}`);
-  await expect(pub.getByText(/המקום נשמר רק אחרי התשלום\. הכפתור בסוף הטופס פותח את דף התשלום/)).toBeVisible();
+  await expect(pub.getByText(/המקום נשמר רק אחרי התשלום\. אחרי הכפתור בסוף הטופס משלמים כאן/)).toBeVisible();
   await expect(pub.getByRole('button', { name: 'להרשמה', exact: true })).toHaveCount(0);
   const noaPhone = phone();
   await register(pub, 'נועה תשלומים', noaPhone);
@@ -92,17 +94,18 @@ test('pay first: the submit button opens the payment, the webhook confirms, staf
   const second = await phoneOf();
   const secondErrors = watchConsole(second);
   await register(second, 'אורי ממתין', phone());
-  await second.goBack();
+  await second.reload();
   const savedHere = second.getByTestId('saved-here');
   await expect(savedHere).toContainText('המקום נשמר רק אחרי');
   await savedHere.getByRole('link', { name: 'להשלמת התשלום' }).click();
   await expect(second).toHaveURL(/#\/m\//);
   await expect(second.getByRole('heading', { name: 'עוד צעד אחד: תשלום' })).toBeVisible();
-  await expect(second.getByRole('link', { name: /לתשלום/ })).toHaveAttribute('target', '_blank');
+  await expect(second.getByTestId('pay-frame')).toBeVisible();
+  await expect(second.getByRole('link', { name: /פתיחה בחלון חדש/ })).toHaveAttribute('target', '_blank');
 
   // ── the provider's webhook for the first person: back on the site it is "נרשמת!" ──
   expect(await webhook(noaPhone, 20)).toEqual({ ok: true, result: 'matched' });
-  await pub.goBack();
+  await pub.reload();
   await expect(pub.getByTestId('saved-here')).toContainText('נרשמת מהטלפון הזה');
   await pub.getByTestId('saved-here').getByRole('link', { name: 'לעמוד ההרשמה שלי' }).click();
   await expect(pub.getByRole('button', { name: 'הוספה ליומן' })).toBeVisible();
@@ -135,7 +138,7 @@ test('pay first: the submit button opens the payment, the webhook confirms, staf
   await item.getByRole('radio', { name: /שירה בלי טלפון תואם/ }).check();
   await item.getByRole('button', { name: 'התאמה' }).click();
   await expect(page.getByText('התשלום של שירה בלי טלפון תואם הותאם, ההרשמה הושלמה')).toBeVisible();
-  await third.goBack();
+  await third.reload();
   await expect(third.getByTestId('saved-here')).toContainText('נרשמת מהטלפון הזה');
 
   await page.getByRole('button', { name: /^רשומים\s*\d/ }).click();

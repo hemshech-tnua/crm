@@ -4,16 +4,17 @@ import { useQueries, useQueryClient } from '@tanstack/react-query';
 import type { PublicEvent } from '@/lib/types';
 import { errorCode, errorMessage } from '@/lib/errors';
 import { allEventsUrl, manageUrl, registerUrl } from '@/lib/links';
-import { Button, ButtonLink, EmptyState, ErrorBox, Notice, Skeleton } from '@/ui/kit';
+import { Button, ButtonLink, ChoiceGroup, EmptyState, ErrorBox, Input, Notice, Skeleton } from '@/ui/kit';
 import { Icon } from '@/ui/Icon';
 import { Tri } from '@/ui/Shapes';
-import { registerFor, registrationQuery, usePublicEvent, usePublicSources, useRegistration, type PublicSource, type RegisterResult } from './api';
+import { registerFor, registrationQuery, usePublicEvent, usePublicSources, useRegistration, type Companion, type PublicSource, type RegisterResult } from './api';
 import { forgetToken, saveToken, savedRegistrations } from './device';
 import { EventTicket } from './EventTicket';
-import { DetailsButton, MeetingSheet, useDetailsSheet } from './MeetingDetails';
+import { DetailsButton, MeetingSheet, PeopleOnPage, useDetailsSheet } from './MeetingDetails';
 import { trackingQuery } from './tracking';
-import { ConsentFields, PersonFields, usePersonForm } from './PersonForm';
-import { BeforeYouCome, CalendarButtons, ContactLine, InviteBlock, PayBlock, PersonalLink, type Payer, ResultTitle, SuccessMark, WaitMark, inviteMessage, payUrl, usePageTitle } from './shared';
+import { ConsentFields, PersonFields, PhoneExample, cleanText, nameError, phoneError, usePersonForm } from './PersonForm';
+import { normalizePhone } from '@/lib/phone';
+import { BeforeYouCome, CalendarButtons, ContactLine, InviteBlock, PayBlock, PersonalLink, type Payer, ResultTitle, SuccessMark, WaitMark, inviteMessage, usePageTitle } from './shared';
 import { FRIDAY_FACTS } from './friday/facts';
 import { fmtDayLong, fmtTime } from '@/lib/dates';
 import { fmtMoney, isPriced } from '@/lib/money';
@@ -110,7 +111,8 @@ function Register({ code, params }: { code: string; params: URLSearchParams }) {
         <h1 className="font-display text-title">{closed ? 'פרטי המפגש' : 'הרשמה למפגש'}</h1>
         {/* phone, over the form: no date column (the visitor just saw the ticket), so the first field is higher */}
         <EventTicket event={e} highlight detailed showStatus="notable" compact={!closed} />
-        <DetailsButton event={e} onOpen={sheet.show} wide="always" className="-mt-3" />
+        {/* who leads the morning and the lecture, on the page itself (not behind «כל הפרטים») */}
+        <PeopleOnPage event={e} />
         {!closed && <AfterRegistering event={e} />}
       </div>
       <div className="lg:rounded-[var(--radius-panel)] lg:border lg:border-edge lg:bg-paper lg:p-8">
@@ -276,6 +278,9 @@ function ClosedState({ event: e, home }: { event: PublicEvent; home: string }) {
   );
 }
 
+type Party = 'alone' | 'partner' | 'friend';
+type CompanionErrors = { name?: string; phone?: string };
+
 function RegisterForm({ event, sources, refCode, utm, onDone }: {
   event: PublicEvent;
   sources: PublicSource[];
@@ -290,16 +295,40 @@ function RegisterForm({ event, sources, refCode, utm, onDone }: {
   const form = usePersonForm({ source: friendKey || linkKey });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ReactNode>(null);
+  const [service, setService] = useState('');
+  const [party, setParty] = useState<Party>('alone');
+  const [compName, setCompName] = useState('');
+  const [compPhone, setCompPhone] = useState('');
+  const [compErrors, setCompErrors] = useState<CompanionErrors>({});
   const qc = useQueryClient();
   const waitlist = event.is_full && event.waitlist_enabled;
+  // coming with someone: only where the meeting has a payment link for two, and while places are open
+  const pairs = paysFirst(event) && !!event.pair_payment_url && !waitlist;
+  const together = pairs && party !== 'alone';
+  const amount = isPriced(event.price) ? Number(event.price) * (together ? 2 : 1) : null;
+
+  const checkCompanion = (): boolean => {
+    if (!together) return true;
+    const errs: CompanionErrors = { name: nameError(compName), phone: phoneError(compPhone) };
+    if (!errs.phone && normalizePhone(compPhone) && normalizePhone(compPhone) === normalizePhone(form.values.phone)) {
+      errs.phone = 'למי שמגיע איתך צריך מספר טלפון משלו.';
+    }
+    setCompErrors(errs);
+    const first = errs.name ? 'companion-name' : errs.phone ? 'companion-phone' : null;
+    if (first) document.getElementById(first)?.focus();
+    return !first;
+  };
 
   const submit = async (ev: FormEvent) => {
     ev.preventDefault();
     setError(null);
-    if (busy || !form.check()) return;
+    if (busy || !form.check() || !checkCompanion()) return;
     setBusy(true);
     try {
       const person = form.payload(sources);
+      const companion: Companion | undefined = together
+        ? { relation: party as Companion['relation'], full_name: cleanText(compName), phone: compPhone.trim() }
+        : undefined;
       const res = await registerFor({
         event: event.code,
         ...person,
@@ -307,6 +336,8 @@ function RegisterForm({ event, sources, refCode, utm, onDone }: {
         token: paysFirst(event) ? ownSaved(event.code, person.full_name.trim().split(/\s+/)[0] ?? null) : null,
         ref: refCode,
         utm: Object.keys(utm).length ? utm : undefined,
+        service_unit: cleanText(service) || undefined,
+        companion,
       });
       if (res.status === 'phone_in_use') {
         setBusy(false);
@@ -315,21 +346,19 @@ function RegisterForm({ event, sources, refCode, utm, onDone }: {
       }
       saveToken(res.event?.code ?? event.code, res.token, res.first_name);
       void qc.invalidateQueries({ queryKey: ['pub', 'events'] });
-      const who = { name: person.full_name, phone: person.phone };
-      const link = res.event?.payment_url ?? event.payment_url;
-      if (res.status === 'pending_payment' && link) {
-        // the submit button is the pay button: straight on to the provider's page, in this tab. The personal link is
-        // already saved on this phone (the form shows it on the way back). If the page did not move on (a blocked
-        // navigation), the pay step with one big pay button is shown instead.
-        goToPayment(payUrl(link, who));
-        window.setTimeout(() => onDone(res, who), 2500);
-        return;
-      }
-      onDone(res, who);
+      // a pay-first registration goes on to the payment, on this same screen (the provider's page in a frame)
+      onDone(res, { name: person.full_name, phone: person.phone });
     } catch (err) {
       setBusy(false);
+      const code = errorCode(err);
+      if (code === 'invalid_companion_name' || code === 'invalid_companion_phone' || code === 'companion_same_phone') {
+        const field = code === 'invalid_companion_name' ? 'name' : 'phone';
+        setCompErrors({ [field]: errorMessage(err) });
+        document.getElementById(field === 'name' ? 'companion-name' : 'companion-phone')?.focus();
+        return;
+      }
       if (form.serverError(err)) return;
-      if (['registration_closed', 'event_cancelled', 'event_full'].includes(errorCode(err))) {
+      if (['registration_closed', 'event_cancelled', 'event_full', 'companion_unavailable'].includes(code)) {
         void qc.invalidateQueries({ queryKey: ['pub', 'event', event.code] });
       }
       setError(errorMessage(err));
@@ -351,32 +380,84 @@ function RegisterForm({ event, sources, refCode, utm, onDone }: {
             {waitlist
               ? 'משלמים רק אם מתפנה מקום.'
               : event.payment_url
-                ? 'המקום נשמר רק אחרי התשלום. הכפתור בסוף הטופס פותח את דף התשלום המאובטח, ומשלמים בכרטיס אשראי.'
+                ? 'המקום נשמר רק אחרי התשלום. אחרי הכפתור בסוף הטופס משלמים כאן, בדף התשלום המאובטח, בכרטיס אשראי.'
                 : 'המקום נשמר רק אחרי התשלום, בתיאום עם צוות העמותה.'}
           </span>
         </p>
       )}
       <p className="-mb-1 text-body text-ink-soft">רק ארבעה פרטים ושאלה אחת.</p>
       <PersonFields form={form} sources={sources} invitedBy={event.invited_by} />
+      <Input
+        id="service-unit"
+        label="איפה שירתת?"
+        hint="לא חובה. למשל: גולני, שריון, 8200."
+        autoComplete="off"
+        maxLength={80}
+        enterKeyHint="next"
+        value={service}
+        onChange={(e) => setService(e.target.value)}
+      />
+      {pairs && (
+        <div className="flex flex-col gap-4" data-testid="party">
+          <ChoiceGroup<Party>
+            legend="עם מי מגיעים?"
+            columns={1}
+            options={[
+              { value: 'alone', label: <>לבד <span className="text-ink-soft">· <span className="num">{fmtMoney(event.price)}</span></span></> },
+              { value: 'partner', label: <>עם בן או בת זוג <span className="text-ink-soft">· <span className="num">{fmtMoney(Number(event.price) * 2)}</span> לשניכם</span></> },
+              { value: 'friend', label: <>עם חבר או חברה <span className="text-ink-soft">· <span className="num">{fmtMoney(Number(event.price) * 2)}</span> לשניכם</span></> },
+            ]}
+            value={party}
+            onChange={(v) => { setParty(v); setCompErrors({}); }}
+          />
+          {together && (
+            <div className="flex flex-col gap-5 rounded-[var(--radius-control)] border-s-[3px] border-ink bg-mist px-3.5 py-3.5">
+              <p className="text-small text-ink-soft">
+                {party === 'partner' ? 'הפרטים של בן או בת הזוג' : 'הפרטים של החבר או החברה'}: נרשום גם אותם, כדי שיקבלו תזכורת ויוכלו לעשות צ׳ק־אין בכניסה. משלמים פעם אחת על שניכם.
+              </p>
+              <Input
+                id="companion-name"
+                label="שם מלא"
+                required
+                autoComplete="off"
+                maxLength={80}
+                enterKeyHint="next"
+                value={compName}
+                onChange={(e) => setCompName(e.target.value)}
+                error={compErrors.name}
+              />
+              <Input
+                id="companion-phone"
+                label="טלפון נייד"
+                required
+                type="tel"
+                inputMode="tel"
+                autoComplete="off"
+                ltr
+                maxLength={20}
+                hint={<PhoneExample />}
+                value={compPhone}
+                onChange={(e) => setCompPhone(e.target.value)}
+                error={compErrors.phone}
+              />
+            </div>
+          )}
+        </div>
+      )}
       <ConsentFields form={form} />
       {error && <ErrorBox error={error} />}
       <Button type="submit" size="lg" cta busy={busy} className="w-full">
-        {waitlist ? 'להרשמה לרשימת ההמתנה' : paysFirst(event) ? <>לתשלום <span className="num">{fmtMoney(event.price)}</span></> : 'להרשמה'}
+        {waitlist ? 'להרשמה לרשימת ההמתנה' : paysFirst(event) ? <>לתשלום <span className="num">{fmtMoney(amount)}</span></> : 'להרשמה'}
       </Button>
       {!waitlist && (
         <p className="-mt-2 text-center text-small text-balance text-muted">
           {isPriced(event.price)
-            ? 'המקום נשמר רק אחרי התשלום.'
+            ? together ? 'המקומות של שניכם נשמרים רק אחרי התשלום.' : 'המקום נשמר רק אחרי התשלום.'
             : 'אחרי ההרשמה יופיע כאן קישור אישי. דרכו אפשר לבטל אם משהו משתנה.'}
         </p>
       )}
     </form>
   );
-}
-
-/** Leaves for the provider's payment page in this tab. */
-function goToPayment(url: string) {
-  window.location.assign(url);
 }
 
 function ownSaved(code: string, firstName: string | null | undefined): string | null {
@@ -406,6 +487,9 @@ function AwaitingPayment({ result, event, payer, onPaid }: { result: RegisterRes
       token={result.token ?? null}
       firstName={result.first_name}
       expired={expired}
+      embed
+      partySize={info?.party_size ?? result.party_size ?? 1}
+      companionName={result.companion_first_name}
       onCheck={async () => (await reg.refetch()).data?.status === 'pending_payment'}
     />
   );

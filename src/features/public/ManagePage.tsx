@@ -62,6 +62,8 @@ export function ManagePage() {
         firstName={r.first_name}
         expired={expired}
         showLink={false}
+        embed
+        partySize={r.party_size ?? 1}
         onCheck={async () => (await reg.refetch()).data?.status === 'pending_payment'}
       />
     );

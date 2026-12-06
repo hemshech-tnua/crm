@@ -17,8 +17,14 @@ export type RegisterResult = {
   token?: string | null;
   invite_code?: string | null;
   waitlist_position?: number | null;
+  /** 2 when a companion was registered with this registration (one payment for both). */
+  party_size?: number;
+  companion_first_name?: string | null;
   event?: PublicEvent;
 };
+
+/** Who comes along: a partner or a friend, registered with the registrant and paid for together. */
+export type Companion = { relation: 'partner' | 'friend'; full_name: string; phone: string };
 
 export type RegistrationInfo = {
   status: RegStatus;
@@ -31,6 +37,8 @@ export type RegistrationInfo = {
   feedback_given: boolean;
   /** 'pending' at a priced meeting until the team (or the provider) marks it paid. */
   payment_status?: PaymentStatus;
+  /** The registrant plus their live companions: how many the payment covers. */
+  party_size?: number;
   /** For 'pending_payment' only: the name and phone as typed, to fill in the payment page. */
   full_name?: string | null;
   phone?: string | null;
@@ -169,7 +177,12 @@ export const useFeedbackContext = (by: { token: string } | { event: string }) =>
   });
 
 /** `token`: this phone's saved link for the same person, so asking again keeps the same link while it is unpaid. */
-export const registerFor = (p: PersonPayload & { event: string; ref?: string | null; utm?: Record<string, string>; token?: string | null }) =>
+export const registerFor = (p: PersonPayload & {
+  event: string; ref?: string | null; utm?: Record<string, string>; token?: string | null;
+  /** "איפה שירתת?" (optional) */
+  service_unit?: string;
+  companion?: Companion;
+}) =>
   rpc<RegisterResult>('public_register', { p });
 
 export const cancelRegistration = (token: string, reason: string | null) =>

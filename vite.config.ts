@@ -19,6 +19,8 @@ function csp(supabaseUrl: string): Plugin {
     // people's photos on the meeting page: exactly the public path of the `people` bucket, nothing else of Storage
     `img-src 'self' data: blob:${origin ? ` ${origin}/storage/v1/object/public/people/` : ''}`,
     `connect-src 'self' ${origin}`.trim(),
+    // the payment provider's page, shown inside the registration page (and nothing else may be framed)
+    'frame-src https://yeshlee.co.il',
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",

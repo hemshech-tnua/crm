@@ -19,7 +19,8 @@ import { bookable, ctaLabel, program } from './friday/model';
 import { wazeUrl, usePageTitle } from './shared';
 import { trackingQuery } from './tracking';
 
-type Mode = 'page' | 'sheet';
+/** 'inline': the people and the lecture shown on the registration page itself (h2, like the page). */
+type Mode = 'page' | 'sheet' | 'inline';
 
 // ───────────── when there is something to show ─────────────
 
@@ -80,7 +81,7 @@ export function DetailsButton({ event, onOpen, wide = false, className }: { even
 
 /** Section heading: h2 on the page, h3 inside the sheet (whose own title is the h2). */
 function SectionHead({ mode, id, children }: { mode: Mode; id: string; children: ReactNode }) {
-  const H = mode === 'page' ? 'h2' : 'h3';
+  const H = mode === 'sheet' ? 'h3' : 'h2';
   return <H id={id} className="font-display text-section lg:text-[1.5rem] lg:leading-tight">{children}</H>;
 }
 
@@ -158,7 +159,7 @@ function About({ text, name, id }: { text: string; name: string; id: string }) {
 }
 
 function PersonCard({ person: p, event: e, mode, index }: { person: PublicPerson; event: PublicEvent; mode: Mode; index: number }) {
-  const H = mode === 'page' ? 'h3' : 'h4';
+  const H = mode === 'sheet' ? 'h4' : 'h3';
   const about = p.about?.trim();
   return (
     <li className="grid grid-cols-[96px_minmax(0,1fr)] gap-x-4 lg:grid-rows-[auto_1fr] rounded-[var(--radius-panel)] border border-edge bg-paper p-4 sm:p-5 lg:grid-cols-[160px_minmax(0,1fr)] lg:gap-x-6" data-testid="person-card">
@@ -349,6 +350,22 @@ export function MeetingDetails({ event: e, mode, cta }: { event: PublicEvent; mo
         <People event={e} mode={mode} />
         <Lecture event={e} mode={mode} />
       </div>
+    </div>
+  );
+}
+
+/**
+ * The registration page shows who leads the morning and the lecture right on the page (Itai, 6 Dec 2026: everyone
+ * should see them, not only who opens «כל הפרטים»). Nothing when the meeting has neither.
+ */
+export function PeopleOnPage({ event: e }: { event: PublicEvent }) {
+  const people = (e.people ?? []).length > 0;
+  const lecture = !!(e.lecture_topic?.trim() || e.lecture_description?.trim());
+  if (!people && !lecture) return null;
+  return (
+    <div className="flex flex-col gap-6" data-testid="people-on-page">
+      <People event={e} mode="inline" />
+      <Lecture event={e} mode="inline" />
     </div>
   );
 }

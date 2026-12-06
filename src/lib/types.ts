@@ -78,6 +78,8 @@ export type EventRow = {
   price: number | null;
   /** The provider's hosted payment page (https). Payment never happens in this app. */
   payment_url: string | null;
+  /** The provider's payment page for two people (price × 2): the form offers coming with a partner or a friend only with it. */
+  pair_payment_url: string | null;
   payment_note: string | null;
   /** What the lecture is about, on the public meeting page; up to 600 characters. */
   lecture_description: string | null;
@@ -112,6 +114,8 @@ export type Participant = {
   birth_year: number | null;
   birth_date: string | null;
   occupation: string | null;
+  /** "איפה שירתת?" from the public form (optional). */
+  service_unit?: string | null;
   first_source_id: string | null;
   first_source_detail: string | null;
   referred_by_participant_id: string | null;
@@ -288,6 +292,8 @@ export type PublicEvent = {
   /** Only when the meeting has a fee (> 0); the link and note come with it. */
   price?: number | null;
   payment_url?: string | null;
+  /** The payment link for two people (registrant + companion); only with a fee and a payment link. */
+  pair_payment_url?: string | null;
   payment_note?: string | null;
   invited_by?: string | null;
   ref_source?: string | null;

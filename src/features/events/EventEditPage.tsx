@@ -39,6 +39,7 @@ type Form = {
   status: EventStatus;
   price: string;
   payment_url: string;
+  pair_payment_url: string;
   payment_note: string;
 };
 type Errors = Partial<Record<keyof Form | 'form', string>>;
@@ -103,6 +104,7 @@ function newForm(settings: Settings | undefined, sites: Site[], taken: Set<strin
     status: 'draft',
     price: '',
     payment_url: '',
+    pair_payment_url: '',
     payment_note: '',
   };
 }
@@ -134,6 +136,7 @@ function formFromEvent(e: EventRow): Form {
     status: e.status,
     price: e.price != null && Number(e.price) > 0 ? String(Number(e.price)) : '',
     payment_url: e.payment_url ?? '',
+    pair_payment_url: e.pair_payment_url ?? '',
     payment_note: e.payment_note ?? '',
   };
 }
@@ -203,6 +206,8 @@ function validate(f: Form, before: Pick<EventRow, 'status' | 'price' | 'payment_
   }
   if (f.payment_url.trim() && !isPaymentUrl(withHttps(f.payment_url))) errors.payment_url = 'הקישור צריך להתחיל ב־https:// (עד 500 תווים).';
   if (f.payment_url.trim() && !price && !errors.price) errors.price = 'יש קישור לתשלום: צריך גם סכום.';
+  if (f.pair_payment_url.trim() && !isPaymentUrl(withHttps(f.pair_payment_url))) errors.pair_payment_url = 'הקישור צריך להתחיל ב־https:// (עד 500 תווים).';
+  if (f.pair_payment_url.trim() && !f.payment_url.trim() && !errors.payment_url) errors.pair_payment_url = 'קודם צריך קישור לתשלום לאדם אחד.';
   // a meeting with a fee opens for registration only with a payment link (the database refuses it too)
   const linkRuleTouched = !before || before.status !== f.status || Number(before.price ?? 0) !== (price ?? 0)
     || (before.payment_url ?? '') !== f.payment_url.trim();
@@ -313,6 +318,7 @@ function EventForm({ event, initial, sites, speakers }: { event?: EventRow; init
         internal_notes: f.internal_notes.trim() || null,
         price: parseAmount(f.price) || null,
         payment_url: withHttps(f.payment_url) || null,
+        pair_payment_url: withHttps(f.pair_payment_url) || null,
         payment_note: f.payment_note.trim() || null,
         ...(lockedStatus ? {} : { status: f.status }),
       };
@@ -344,8 +350,9 @@ function EventForm({ event, initial, sites, speakers }: { event?: EventRow; init
     e.preventDefault();
     if (inFlight.current) return;
     const url = withHttps(f.payment_url);
-    if (url !== f.payment_url) setF((p) => ({ ...p, payment_url: url }));
-    const v = validate({ ...f, payment_url: url }, event ?? null);
+    const pairUrl = withHttps(f.pair_payment_url);
+    if (url !== f.payment_url || pairUrl !== f.pair_payment_url) setF((p) => ({ ...p, payment_url: url, pair_payment_url: pairUrl }));
+    const v = validate({ ...f, payment_url: url, pair_payment_url: pairUrl }, event ?? null);
     setErrors(v.errors);
     if (Object.keys(v.errors).length || !v.starts || !v.ends) {
       requestAnimationFrame(() => document.querySelector<HTMLElement>('[aria-invalid="true"], [role="alert"]')?.focus?.());
@@ -584,6 +591,21 @@ function EventForm({ event, initial, sites, speakers }: { event?: EventRow; init
               hint="קישור לדף התשלום של ספק הסליקה (https:// נוסף לבד). מפגש בתשלום נפתח להרשמה רק עם קישור, והמקום נשמר רק אחרי התשלום."
             />
           </div>
+          <Input
+            label="קישור לתשלום לזוג (לא חובה)"
+            type="url"
+            inputMode="url"
+            ltr
+            value={f.pair_payment_url}
+            onChange={(e) => set('pair_payment_url', e.target.value)}
+            onBlur={() => { const url = withHttps(f.pair_payment_url); if (url !== f.pair_payment_url) set('pair_payment_url', url); }}
+            error={errors.pair_payment_url}
+            maxLength={500}
+            placeholder="https://"
+            hint={parseAmount(f.price)
+              ? `דף תשלום על שני אנשים (${parseAmount(f.price)! * 2} ₪). עם קישור כזה, בטופס ההרשמה אפשר לבחור "מגיע עם בן או בת זוג" או "עם חבר או חברה", ומשלמים פעם אחת על שניהם.`
+              : 'דף תשלום על שני אנשים (המחיר כפול 2). עם קישור כזה, בטופס ההרשמה אפשר להירשם יחד עם בן או בת זוג או עם חבר, ולשלם פעם אחת.'}
+          />
           <Input
             label="הערה על התשלום"
             value={f.payment_note}

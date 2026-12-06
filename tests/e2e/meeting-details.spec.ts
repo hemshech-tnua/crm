@@ -143,55 +143,22 @@ test('#/e/<code>: an unknown code and a meeting without people', async ({ page }
   await expect(page.getByText('תיאור כללי של המפגש.')).toBeVisible();
 });
 
-test('@phone the sheet on #/r opens with ?d=1, back closes it, and the typed form stays', async ({ page }) => {
+test('@phone #/r shows the instructor and the speaker on the page itself; a shared ?d=1 link still opens the sheet', async ({ page }) => {
   const { ev, sp } = await meetingWithPeople();
   const errors = watchConsole(page);
   await page.goto(`#/r/${ev.public_code}`);
   await page.getByLabel('שם מלא').fill('נועה בדיקה');
-
-  const trigger = page.getByTestId('details-trigger');
-  await trigger.click();
-  await expect(page).toHaveURL(new RegExp(`#/r/${ev.public_code}\\?d=1$`));
-  const sheet = page.getByRole('dialog', { name: 'כל הפרטים על המפגש' });
-  await expect(sheet).toBeVisible();
-  const close = sheet.getByRole('button', { name: /^סגירה/ });
-  await expect(close).toBeFocused();
-  const box = (await close.boundingBox())!;
-  // rounded: sub-pixel layout can report 43.9999 for a 44px target
-  expect(Math.round(box.width)).toBeGreaterThanOrEqual(44);
-  expect(Math.round(box.height)).toBeGreaterThanOrEqual(44);
-  // full screen on a phone
-  const vp = page.viewportSize()!;
-  const sb = (await sheet.boundingBox())!;
-  expect(Math.round(sb.width)).toBe(vp.width);
-  await expect(sheet.getByTestId('person-card')).toHaveCount(2);
-  await expect(sheet.getByRole('heading', { name: sp.full_name })).toBeVisible();
-  // the page under it does not scroll
-  expect(await page.evaluate(() => getComputedStyle(document.documentElement).overflow)).toBe('hidden');
-
-  const r = await new AxeBuilder({ page }).include('dialog[open]').withTags(TAGS).analyze();
+  // the people and the lecture are on the page, not behind «כל הפרטים על המפגש»
+  const onPage = page.getByTestId('people-on-page');
+  await expect(onPage.getByTestId('person-card')).toHaveCount(2);
+  await expect(onPage.getByRole('heading', { name: sp.full_name })).toBeVisible();
+  await expect(page.getByTestId('details-trigger')).toHaveCount(0);
+  const r = await new AxeBuilder({ page }).include('[data-testid="people-on-page"]').withTags(TAGS).analyze();
   expect(r.violations.map((v) => `${v.id}: ${v.nodes[0]?.target.join(' ')}`)).toEqual([]);
-
-  // the phone's back button closes it; the form is as it was, and focus is back on the trigger
-  await page.goBack();
-  await expect(sheet).toBeHidden();
-  await expect(page).toHaveURL(new RegExp(`#/r/${ev.public_code}$`));
-  await expect(page.getByLabel('שם מלא')).toHaveValue('נועה בדיקה');
-  await expect(trigger).toBeFocused();
-
-  // Esc and «סגירה» close it too
-  await trigger.click();
-  await expect(sheet).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(sheet).toBeHidden();
-  await expect(page).toHaveURL(new RegExp(`#/r/${ev.public_code}$`));
-  await trigger.click();
-  await sheet.getByRole('button', { name: /^סגירה/ }).click();
-  await expect(sheet).toBeHidden();
-  await expect(page.getByLabel('שם מלא')).toHaveValue('נועה בדיקה');
 
   // a shared link with ?d=1 opens straight into the sheet; closing it leaves the registration page
   await page.goto(`#/r/${ev.public_code}?d=1`);
+  const sheet = page.getByRole('dialog', { name: 'כל הפרטים על המפגש' });
   await expect(sheet).toBeVisible();
   await sheet.getByRole('button', { name: /^סגירה/ }).click();
   await expect(page).toHaveURL(new RegExp(`#/r/${ev.public_code}$`));
