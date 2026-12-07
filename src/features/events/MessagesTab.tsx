@@ -246,6 +246,16 @@ export function MessagesTab({ event: e, people, initialGroup }: { event: EventWi
                 {tpl?.is_marketing && (
                   <Notice tone="light" icon="alert">הודעה שיווקית: לפי חוק התקשורת נשלחת רק למי שאישר לקבל עדכונים והזמנות.</Notice>
                 )}
+                {pending.length > 1 && (
+                  <div className="rounded-[var(--radius-control)] border border-ink/15 bg-mist/60 p-3">
+                    <Button icon="message" className="w-full" onClick={() => setQueue(queueFrom(pending[0]))}>
+                      {`שליחה לכולם ברצף (${pending.length})`}
+                    </Button>
+                    <p className="mt-2 text-small text-ink-soft">
+                      כל הודעה נפתחת בוואטסאפ עם השם הפרטי של הנמען. שולחים שם, חוזרים לכאן, והבא בתור כבר מוכן. כשני שניות לאדם.
+                    </p>
+                  </div>
+                )}
                 <div>
                   <div className="mb-1.5 text-small font-medium">כך זה ייראה</div>
                   <Bubble text={preview} />
@@ -266,7 +276,7 @@ export function MessagesTab({ event: e, people, initialGroup }: { event: EventWi
           title={<span>נפתחו בוואטסאפ <span className="num">{doneCount}</span> מתוך <span className="num">{eligibleCount}</span></span>}
           actions={pending.length ? (
             <Button size="sm" icon="message" onClick={() => setQueue(queueFrom(pending[0]))}>
-              {pending.length === 1 ? (nextName ? `שליחה ל${nextName}` : 'לשליחה') : `שליחה ברצף (${pending.length})`}
+              {pending.length === 1 ? (nextName ? `שליחה ל${nextName}` : 'לשליחה') : `שליחה לכולם ברצף (${pending.length})`}
             </Button>
           ) : undefined}
           padded={false}
@@ -405,7 +415,7 @@ function AftercareInfo({ readyAt, joinCount, thanks, join }: { readyAt: Date; jo
 // ───────────── sending one after another ─────────────
 
 /**
- * One person at a time: the text ready to edit, "פתיחה בוואטסאפ והבא בתור" opens WhatsApp with it, logs it, and shows
+ * One person at a time: the text ready to edit, "שליחה בוואטסאפ והבא בתור" opens WhatsApp with it, logs it, and shows
  * the next person straight away. Nothing is sent from here: the person presses "send" in WhatsApp.
  */
 function QueueComposer({ queue, plan, event: e, templates, context, onClose }: {
@@ -454,13 +464,27 @@ function QueueComposer({ queue, plan, event: e, templates, context, onClose }: {
   const text = edit?.for === sig ? edit.value : rendered;
   const setText = (value: string) => setEdit({ for: sig, value });
 
-  const next = () => {
-    if (!hasNext) { onClose(); return; }
-    const n = queue[i + 1];
+  const goTo = (to: number) => {
+    const n = queue[to];
     const np = plan(n);
     if (!('payment' in np)) setKey(np.defaultKey);
-    setI(i + 1);
+    setI(to);
   };
+  const next = () => {
+    if (!hasNext) { onClose(); return; }
+    goTo(i + 1);
+  };
+  const back = () => { if (i > 0) goTo(i - 1); };
+  // who was just opened in WhatsApp: shown when the staff member comes back to this tab, with the next person ready
+  const [lastOpened, setLastOpened] = useState<string | null>(null);
+  const [returned, setReturned] = useState(false);
+  useEffect(() => {
+    if (!lastOpened) return;
+    const onVisible = () => { if (document.visibilityState === 'visible') setReturned(true); };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onVisible);
+    return () => { document.removeEventListener('visibilitychange', onVisible); window.removeEventListener('focus', onVisible); };
+  }, [lastOpened]);
   const opened = (ev: MouseEvent<HTMLAnchorElement>) => {
     // open this person's chat from what is on screen now, before moving on: the link must never be re-rendered with the
     // next person's number between the tap and the browser following it
@@ -470,6 +494,8 @@ function QueueComposer({ queue, plan, event: e, templates, context, onClose }: {
       participant_id: p.id, channel: 'whatsapp', template_key: isPayment ? null : tpl?.key ?? null,
       summary: isPayment ? PAYMENT_SUMMARY : null, event_id: e.id,
     });
+    setLastOpened(p.full_name ?? '');
+    setReturned(false);
     next();
   };
 
@@ -479,10 +505,18 @@ function QueueComposer({ queue, plan, event: e, templates, context, onClose }: {
     <Dialog open onClose={onClose} title={`הודעה ל${p.full_name ?? ''}`}>
       <div className="flex flex-col gap-4">
         {queue.length > 1 && (
-          <p className="text-small text-muted">
-            <span className="num">{i + 1}</span> מתוך <span className="num">{queue.length}</span>
-            {hasNext && <> · הבא בתור: {queue[i + 1].full_name}</>}
-          </p>
+          <div>
+            <p className="text-small text-muted">
+              <span className="num font-semibold text-ink">{i + 1}</span> מתוך <span className="num">{queue.length}</span>
+              {hasNext && <> · הבא בתור: {queue[i + 1].full_name}</>}
+            </p>
+            <div className="mt-1.5 h-1.5 bg-ink/10" role="progressbar" aria-valuemin={0} aria-valuemax={queue.length} aria-valuenow={i} aria-label="התקדמות השליחה ברצף">
+              <div className="h-full bg-ink transition-[width]" style={{ width: `${(i / queue.length) * 100}%` }} />
+            </div>
+          </div>
+        )}
+        {lastOpened && returned && (
+          <Notice tone="tide" icon="check">נפתח בוואטסאפ ל{lastOpened}. עכשיו: {p.full_name}.</Notice>
         )}
         {options.length > 1 && (
           <Select label="תבנית" value={key} onChange={(x) => setKey(x.target.value)}>
@@ -507,7 +541,7 @@ function QueueComposer({ queue, plan, event: e, templates, context, onClose }: {
         {ready && (
           <a href={whatsappLink(p.phone!, text)} target="_blank" rel="noopener noreferrer" className={buttonClass('primary', 'md', '', true)} onClick={opened}>
             <Icon name="message" size={18} />
-            {hasNext ? 'פתיחה בוואטסאפ והבא בתור' : 'פתיחה בוואטסאפ'}
+            {hasNext ? 'שליחה בוואטסאפ והבא בתור' : 'שליחה בוואטסאפ'}
           </a>
         )}
         {p.phone && (
@@ -518,6 +552,7 @@ function QueueComposer({ queue, plan, event: e, templates, context, onClose }: {
           </a>
         )}
         {allowed && text && <Button variant="ghost" icon="copy" onClick={() => copy(text, 'הטקסט הועתק')}>העתקה</Button>}
+        {i > 0 && <Button variant="ghost" onClick={back}>הקודם</Button>}
         {hasNext && <Button variant="ghost" onClick={next}>דילוג</Button>}
       </div>
       <p className="mt-3 text-small text-muted">ההודעה נשלחת מהוואטסאפ שלך, רק כשלוחצים "שליחה" שם. הפתיחה נרשמת בהיסטוריית הקשר שבכרטיס.</p>

@@ -9,7 +9,7 @@ import { cancelRegistration, useFeedbackContext, useRegistration, type Registrat
 import { forgetToken, saveToken } from './device';
 import { EventTicket } from './EventTicket';
 import { FeedbackForm } from './FeedbackForm';
-import { Block, CalendarButtons, ContactLine, InviteBlock, PayBlock, inviteMessage, usePageTitle } from './shared';
+import { Block, CalendarButtons, ContactLine, Directions, InviteBlock, PayBlock, inviteMessage, navLinks, usePageTitle } from './shared';
 import { isPriced } from '@/lib/money';
 import { DetailsLink } from './MeetingDetails';
 import { PayStep, useWatchExpired } from './PayStep';
@@ -188,6 +188,12 @@ function Manage({ info: r, token, justPaid = false }: { info: RegistrationInfo; 
         )}
         {e.status !== 'cancelled' && upcoming && <DetailsLink event={e} className="mt-2" />}
       </EventTicket>
+
+      {active && upcoming && navLinks(e) && (
+        <Block title="איך מגיעים">
+          <Directions event={e} />
+        </Block>
+      )}
 
       {active && upcoming && r.status === 'registered' && (
         <Block title="בכניסה למפגש">

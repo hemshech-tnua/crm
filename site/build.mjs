@@ -180,7 +180,9 @@ function copyDir(from, to, skip = () => false) {
 const ASSETS = join(SITE, 'assets');
 copyDir(ASSETS, join(out, 'assets'), (src, name) => [join(ASSETS, 'css'), join(ASSETS, 'js')].includes(src) || name.startsWith('.') || name.endsWith('.md'));
 copyDir(join(ROOT, 'src/assets/fonts'), join(out, 'assets/fonts'), (_, n) => !n.endsWith('.woff2') && !n.endsWith('.txt'));
-for (const f of ['favicon.svg', 'og-image.png']) copyFileSync(join(ROOT, 'public', f), join(out, 'assets', f));
+copyFileSync(join(ROOT, 'public', 'favicon.svg'), join(out, 'assets', 'favicon.svg'));
+// the CRM's share card (cache-busted name there) is the site's default share image
+copyFileSync(join(ROOT, 'public', 'og-image-v2.png'), join(out, 'assets', 'og-image.png'));
 const photos = scanPhotos(join(ASSETS, 'photos'));
 const icon = iconHelper(loadIcons(join(ASSETS, 'icons')));
 const iconText = iconTextHelper(icon);

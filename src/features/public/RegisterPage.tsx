@@ -14,7 +14,7 @@ import { DetailsButton, MeetingSheet, PeopleOnPage, useDetailsSheet } from './Me
 import { trackingQuery } from './tracking';
 import { ConsentFields, PersonFields, PhoneExample, cleanText, nameError, phoneError, usePersonForm } from './PersonForm';
 import { normalizePhone } from '@/lib/phone';
-import { BeforeYouCome, CalendarButtons, ContactLine, InviteBlock, PayBlock, PersonalLink, type Payer, ResultTitle, SuccessMark, WaitMark, inviteMessage, usePageTitle } from './shared';
+import { BeforeYouCome, CalendarButtons, ContactLine, InviteBlock, PayBlock, PersonalLink, type Payer, ResultTitle, SuccessMark, WaitMark, inviteMessage, usePageTitle, Directions } from './shared';
 import { FRIDAY_FACTS } from './friday/facts';
 import { fmtDayLong, fmtTime } from '@/lib/dates';
 import { fmtMoney, isPriced } from '@/lib/money';
@@ -111,6 +111,8 @@ function Register({ code, params }: { code: string; params: URLSearchParams }) {
         <h1 className="font-display text-title">{closed ? 'פרטי המפגש' : 'הרשמה למפגש'}</h1>
         {/* phone, over the form: no date column (the visitor just saw the ticket), so the first field is higher */}
         <EventTicket event={e} highlight detailed showStatus="notable" compact={!closed} />
+        {/* how to get there: Waze and Google Maps (the team's own link where set) and the arrival notes */}
+        <Directions event={e} showPlace={false} className="rounded-[var(--radius-panel)] border border-edge bg-paper p-4" />
         {/* who leads the morning and the lecture, on the page itself (not behind «כל הפרטים») */}
         <PeopleOnPage event={e} />
         {!closed && <AfterRegistering event={e} />}

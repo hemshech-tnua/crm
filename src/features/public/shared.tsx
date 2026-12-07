@@ -185,6 +185,51 @@ export function PersonalLink({ url, token, waitlist }: { url: string; token: str
 }
 
 export const wazeUrl = (place: string) => `https://waze.com/ul?q=${encodeURIComponent(place)}&navigate=yes`;
+/** A place on Google Maps (search, works with or without the app). */
+export const googleMapsUrl = (place: string) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(place)}`;
+
+const isHttps = (u: string | null | undefined): u is string => !!u && /^https:\/\//i.test(u);
+/**
+ * The meeting's navigation links: the team's own link (maps_url) where it is set, for the app it belongs to, and the
+ * address otherwise. null when there is neither.
+ */
+export function navLinks(e: Pick<PublicEvent, 'location' | 'maps_url'>): { waze: string; google: string } | null {
+  const own = isHttps(e.maps_url) ? e.maps_url : null;
+  const place = e.location?.trim() || '';
+  if (!own && !place) return null;
+  const ownWaze = own && /waze\.com/i.test(own) ? own : null;
+  const ownGoogle = own && /(google\.[a-z.]+\/maps|maps\.app\.goo\.gl|goo\.gl\/maps)/i.test(own) ? own : null;
+  return {
+    waze: ownWaze ?? (place ? wazeUrl(place) : own!),
+    google: ownGoogle ?? (place ? googleMapsUrl(place) : own!),
+  };
+}
+
+/** Where the meeting is, with Waze and Google Maps buttons and the team's arrival notes. */
+export function Directions({ event: e, className = '', showPlace = true }: { event: PublicEvent; className?: string; /** the address line (off where the ticket above already shows it) */ showPlace?: boolean }) {
+  const links = navLinks(e);
+  if (!links && !e.arrival_notes) return null;
+  return (
+    <div className={className}>
+      {showPlace && e.location && (
+        <p className="flex items-start gap-2 text-ink">
+          <Icon name="pin" size={18} className="mt-[3px] shrink-0 text-tide" />
+          <span className="min-w-0">{e.location}</span>
+        </p>
+      )}
+      {links && (
+        <div className={cx('grid grid-cols-2 gap-2 sm:flex sm:flex-wrap', showPlace && e.location && 'mt-3')}>
+          <ExternalButton href={links.waze} variant="secondary">ניווט ב־Waze</ExternalButton>
+          <ExternalButton href={links.google} variant="secondary">Google Maps</ExternalButton>
+        </div>
+      )}
+      {e.arrival_notes && (
+        <p className="mt-3 whitespace-pre-line text-body-sm text-ink-soft"><span className="font-semibold text-ink">הוראות הגעה: </span>{e.arrival_notes}</p>
+      )}
+    </div>
+  );
+}
+
 /** Public transport directions to the place (Google Maps, transit mode): works on a phone with or without the app. */
 export const transitUrl = (place: string) =>
   `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(place)}&travelmode=transit`;
@@ -203,17 +248,11 @@ export function BeforeYouCome({ event }: { event: PublicEvent }) {
     <div className="divide-y divide-edge rounded-[var(--radius-panel)] border border-edge bg-paper">
       <section aria-labelledby="after-route" className="p-4 sm:p-5">
         <SectionTitle id="after-route">איך מגיעים</SectionTitle>
+        <Directions event={event} className="mt-2" />
         {place && (
-          <>
-            <p className="mt-2 flex items-start gap-2 text-ink">
-              <Icon name="pin" size={18} className="mt-[3px] shrink-0 text-tide" />
-              <span className="min-w-0">{place}</span>
-            </p>
-            <div className="mt-3 grid gap-2 sm:flex sm:flex-wrap">
-              <ExternalButton href={wazeUrl(place)} variant="secondary">ניווט ב־Waze</ExternalButton>
-              <ExternalButton href={transitUrl(place)} variant="secondary">תחבורה ציבורית</ExternalButton>
-            </div>
-          </>
+          <div className="mt-2 grid gap-2 sm:flex sm:flex-wrap">
+            <ExternalButton href={transitUrl(place)} variant="ghost">תחבורה ציבורית</ExternalButton>
+          </div>
         )}
         <p className="mt-2 text-body-sm text-ink-soft">
           צריכים טרמפ? <ContactLine inline />

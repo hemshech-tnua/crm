@@ -33,7 +33,7 @@ test('send in sequence: each chat opens on the person shown, with their own name
     const who = people.find((x) => x.full === title)!;
     expect(who, `dialog for an unknown person: ${title}`).toBeTruthy();
     await expect(dialog.getByLabel('הטקסט (אפשר לערוך לפני השליחה)')).toHaveValue(new RegExp(who.full.split(' ')[0]));
-    await dialog.getByRole('link', { name: /^פתיחה בוואטסאפ/ }).click();
+    await dialog.getByRole('link', { name: /^שליחה בוואטסאפ/ }).click();
     const opened = await page.evaluate(() => (window as unknown as { opened: string[] }).opened);
     const url = new URL(opened[n]);
     const digits = who.phone.replace(/\D/g, '').replace(/^0/, '972');

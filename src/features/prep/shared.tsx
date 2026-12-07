@@ -164,6 +164,40 @@ export function useToggleTask() {
 }
 
 /** Tick several tasks at once ("לסמן שבוצעו?"), with "החזרה" to untick the same ones. */
+/**
+ * "לא רלוונטי": takes tasks off a meeting's list (dismissed, as the template-delete trigger does), so they stop showing
+ * as open in "השבוע שלי", the dashboard and the meeting's readiness. The template is not touched. Undo brings them back.
+ */
+export function useDismissMany() {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const write = async (ids: string[], dismissed: boolean) => {
+    const { error } = await supabase.from('event_tasks').update({ dismissed }).in('id', ids);
+    if (error) throw error;
+  };
+  return useMutation({
+    mutationKey: ['dismiss-tasks'],
+    mutationFn: async (ids: string[]) => write(ids, true),
+    onMutate: async (ids) => {
+      await qc.cancelQueries({ queryKey: ['event_tasks'] });
+      const set = new Set(ids);
+      const snapshot = qc.getQueriesData<EventTask[]>({ queryKey: ['event_tasks'] });
+      qc.setQueriesData<EventTask[]>({ queryKey: ['event_tasks'] }, (old) => (Array.isArray(old) ? old.filter((t) => !set.has(t.id)) : old));
+      return { snapshot };
+    },
+    onError: (e, _v, ctx) => {
+      ctx?.snapshot.forEach(([key, data]) => qc.setQueryData(key, data));
+      toast.error(errorMessage(e));
+    },
+    onSuccess: (_d, ids) => {
+      qc.invalidateQueries({ queryKey: ['event_tasks'] });
+      toast.undo(ids.length === 1 ? 'המשימה הוסרה כלא רלוונטית' : `${ids.length} משימות הוסרו כלא רלוונטיות`, () => {
+        write(ids, false).then(() => qc.invalidateQueries({ queryKey: ['event_tasks'] }), (e) => toast.error(errorMessage(e)));
+      });
+    },
+  });
+}
+
 export function useTickMany() {
   const qc = useQueryClient();
   const toast = useToast();

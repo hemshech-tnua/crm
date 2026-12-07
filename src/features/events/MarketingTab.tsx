@@ -7,12 +7,14 @@ import type { ReferralLink } from '@/lib/types';
 import { Button, ButtonLink, Checkbox, Input, Notice, Panel, Segmented, Select, cx } from '@/ui/kit';
 import { Tri } from '@/ui/Shapes';
 import { Icon } from '@/ui/Icon';
-import { useCopy, useToast } from '@/ui/feedback';
+import { useConfirm, useCopy, useToast } from '@/ui/feedback';
 import type { EventPeople } from './context';
 import {
   POST_SIZE, canvasToPng, drawPost, instagramCaption, loadImage, loadPostFonts, programItems, whatsappGroupMessage,
-  type CaptionInput, type PostContent, type PostFormat, type PostLayout, type PostTheme,
+  type CaptionInput, type PostContent, type PostFormat, type PostLayout, type PostPerson, type PostTheme,
 } from './marketing';
+import { ImageError, marketingImageUrl, personImageUrl, useDeleteMarketing, useMarketingFiles, useUploadMarketing, type MarketingFile, type MarketingKind } from './marketingImages';
+import { errorMessage } from '@/lib/errors';
 import { DEVICE_ART, PHOTOS } from './photos';
 
 const CTA_OPTIONS = ['הירשמו בקישור בביו', 'הירשמו בקישור', 'שמרו לכם מקום בקישור'];
@@ -22,6 +24,7 @@ const LAYOUTS: { value: PostLayout; label: string; hint: string }[] = [
   { value: 'photo', label: 'צילום', hint: 'תוכן קצר על צילום' },
   { value: 'shapes', label: 'צורות', hint: 'בלי צילום, הצורות נושאות את המסר' },
   { value: 'program', label: 'תוכנייה', hint: 'הרבה תוכן: מתי, איפה, מה ומי' },
+  { value: 'people', label: 'מרצה ומדריך', hint: 'התמונות שלהם, ושורת תודה לספונסרים' },
 ];
 const FORMATS: { value: PostFormat; label: string; noun: string; file: string }[] = [
   { value: 'portrait', label: 'פוסט 4:5', noun: 'פוסט', file: 'post' },
@@ -60,6 +63,8 @@ export function MarketingTab({ event: e, people }: { event: EventWithStats; peop
   const [format, setFormat] = useState<PostFormat>('portrait');
   const [photoKey, setPhotoKey] = useState<string>(PHOTOS[0].key);
   const [ownPhoto, setOwnPhoto] = useState<string | null>(null);
+  /** the library photograph shown (its blob: URL is ownPhoto) */
+  const [ownPhotoPath, setOwnPhotoPath] = useState<string | null>(null);
   const [photo, setPhoto] = useState<HTMLImageElement | null>(null);
   const picked = PHOTOS.find((x) => x.key === photoKey) ?? PHOTOS[0];
   const photoUrl = ownPhoto ?? picked.url;
@@ -72,6 +77,43 @@ export function MarketingTab({ event: e, people }: { event: EventWithStats; peop
   useEffect(() => () => { if (ownPhoto) URL.revokeObjectURL(ownPhoto); }, [ownPhoto]);
   const [withLink, setWithLink] = useState(false);
   const content: PostContent = { ...defaults, ...edits };
+
+  // the people layout: the meeting's instructor and speaker, their portraits from the `people` bucket
+  const cast = useMemo(() => [
+    people.instructor && { key: 'instructor', name: people.instructor.full_name, role: people.instructor.role_label || (e.activity_name ? `${e.activity_name}` : 'הדרכה'), photo: people.instructor.photo_path },
+    people.speaker && { key: 'speaker', name: people.speaker.full_name, role: people.speaker.role_label || 'הרצאת אורח', photo: people.speaker.photo_path },
+  ].filter(Boolean) as { key: string; name: string; role: string; photo: string | null }[], [people.instructor, people.speaker, e.activity_name]);
+  const [hidden, setHidden] = useState<Set<string>>(() => new Set());
+  const [portraits, setPortraits] = useState<Record<string, HTMLImageElement | null>>({});
+  useEffect(() => {
+    let alive = true;
+    const urls: string[] = [];
+    for (const p of cast) {
+      if (!p.photo) continue;
+      personImageUrl(p.photo).then((u) => { urls.push(u); return loadImage(u); })
+        .then((img) => { if (alive) setPortraits((x) => ({ ...x, [p.key]: img })); }, () => undefined);
+    }
+    return () => { alive = false; urls.forEach((u) => URL.revokeObjectURL(u)); };
+  }, [cast]);
+  const postPeople: PostPerson[] = cast.filter((p) => !hidden.has(p.key)).map((p) => ({ img: portraits[p.key] ?? null, name: p.name, role: p.role }));
+
+  // sponsors' and suppliers' logos for the "בתודה ל…" row, chosen from the shared library
+  const library = useMarketingFiles();
+  const [logoPaths, setLogoPaths] = useState<string[]>([]);
+  const [logoImgs, setLogoImgs] = useState<Record<string, HTMLImageElement>>({});
+  useEffect(() => {
+    let alive = true;
+    const urls: string[] = [];
+    for (const path of logoPaths) {
+      if (logoImgs[path]) continue;
+      marketingImageUrl(path).then((u) => { urls.push(u); return loadImage(u); })
+        .then((img) => { if (alive) setLogoImgs((x) => ({ ...x, [path]: img })); }, () => undefined);
+    }
+    return () => { alive = false; };
+    // logoImgs is a cache: reading it does not need to re-run the loads
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [logoPaths]);
+  const postLogos = logoPaths.map((p) => logoImgs[p]).filter(Boolean) as HTMLImageElement[];
 
   // channel links (so the reports know where registrations came from): suggested per channel, changeable
   const active = useMemo(() => [...(links.data ?? [])].filter((l) => l.is_active).sort((a, b) => a.created_at.localeCompare(b.created_at)), [links.data]);
@@ -103,14 +145,17 @@ export function MarketingTab({ event: e, people }: { event: EventWithStats; peop
     return () => { alive = false; };
   }, []);
 
-  const drawKey = JSON.stringify({ drawn, theme, layout });
+  const drawKey = JSON.stringify({ drawn, theme, layout, who: postPeople.map((p) => [p.name, p.role, !!p.img]), logos: postLogos.length });
+  const latest = useRef({ postPeople, postLogos });
+  latest.current = { postPeople, postLogos };
   useEffect(() => {
     if (!fontsReady) return;
     const art = ownPhoto ? DEVICE_ART : (PHOTOS.find((x) => x.key === photoKey) ?? PHOTOS[0]);
     const c = JSON.parse(drawKey) as { drawn: PostContent; theme: PostTheme; layout: PostLayout };
+    const { postPeople: ppl, postLogos: lgs } = latest.current;
     for (const f of FORMATS) {
       const canvas = canvases.current[f.value];
-      if (canvas) drawPost(canvas, c.drawn, f.value, { layout: c.layout, theme: c.theme, photo, art });
+      if (canvas) drawPost(canvas, c.drawn, f.value, { layout: c.layout, theme: c.theme, photo, art, people: ppl, logos: lgs });
     }
   }, [fontsReady, drawKey, photo, ownPhoto, photoKey]);
 
@@ -174,7 +219,7 @@ export function MarketingTab({ event: e, people }: { event: EventWithStats; peop
           <div className="flex flex-col gap-5">
             <fieldset>
               <legend className="mb-1.5 text-small font-medium">סוג העיצוב</legend>
-              <div className="grid gap-2 sm:grid-cols-3">
+              <div className="grid gap-2 sm:grid-cols-2 2xl:grid-cols-4">
                 {LAYOUTS.map((l) => (
                   <Choice key={l.value} on={layout === l.value} onClick={() => setLayout(l.value)}>
                     <span className="font-bold">{l.label}</span>
@@ -194,7 +239,7 @@ export function MarketingTab({ event: e, people }: { event: EventWithStats; peop
                         key={ph.key}
                         type="button"
                         aria-pressed={on}
-                        onClick={() => { setOwnPhoto(null); setPhotoKey(ph.key); }}
+                        onClick={() => { setOwnPhoto(null); setOwnPhotoPath(null); setPhotoKey(ph.key); }}
                         className={cx('relative overflow-hidden rounded-[var(--radius-control)] text-start outline-offset-2', on ? 'ring-[3px] ring-ink' : 'ring-1 ring-edge hover:ring-ink/50')}
                       >
                         <img src={ph.url} alt="" className={cx('aspect-[4/5] w-full object-cover', ph.mirror && '-scale-x-100')} loading="lazy" />
@@ -205,6 +250,9 @@ export function MarketingTab({ event: e, people }: { event: EventWithStats; peop
                       </button>
                     );
                   })}
+                  {(library.data ?? []).filter((x) => x.kind === 'photos').map((x) => (
+                    <LibraryPhoto key={x.path} file={x} on={ownPhotoPath === x.path} onPick={(url) => { setOwnPhotoPath(x.path); setOwnPhoto(url); }} />
+                  ))}
                   <label className={cx(
                     'flex aspect-[4/5] cursor-pointer flex-col items-center justify-center gap-1 rounded-[var(--radius-control)] border p-1 text-center text-[0.78rem] leading-tight font-semibold has-[:focus-visible]:outline-3 has-[:focus-visible]:outline-ink',
                     ownPhoto ? 'border-solid border-ink bg-paper' : 'border-control-line bg-paper hover:border-ink',
@@ -215,17 +263,38 @@ export function MarketingTab({ event: e, people }: { event: EventWithStats; peop
                       className="sr-only"
                       onChange={(x) => {
                         const f = x.target.files?.[0];
-                        if (f && f.size < 25_000_000) setOwnPhoto(URL.createObjectURL(f));
+                        if (f && f.size < 25_000_000) { setOwnPhotoPath(null); setOwnPhoto(URL.createObjectURL(f)); }
                         x.target.value = '';
                       }}
                     />
-                    {ownPhoto ? <Tri /> : <Icon name="image" size={22} />}
+                    {ownPhoto && !ownPhotoPath ? <Tri /> : <Icon name="image" size={22} />}
                     <span>בחירה מהמכשיר</span>
                   </label>
                 </div>
-                <p className="mt-1.5 text-small text-muted">תמונת הנוף היא הדמיה שנוצרה לעמותה. לצילום של אנשים בוחרים צילום אמיתי מהמכשיר: הוא נשאר במכשיר ולא עולה לשום מקום.</p>
+                <p className="mt-1.5 text-small text-muted">תמונת הנוף היא הדמיה שנוצרה לעמותה. לצילום של אנשים בוחרים צילום אמיתי מהמכשיר (נשאר במכשיר), או מעלים אותו לספרייה של העמותה כדי להשתמש בו שוב.</p>
+                <UploadButton kind="photos" label="העלאת צילום לספרייה" className="mt-2" />
               </fieldset>
             )}
+            {layout === 'people' && (
+              <fieldset>
+                <legend className="mb-1.5 text-small font-medium">מי בתמונה</legend>
+                {cast.length ? (
+                  <div className="flex flex-col gap-1">
+                    {cast.map((p) => (
+                      <Checkbox key={p.key} label={<>{p.name} <span className="text-muted">· {p.role}</span></>}
+                        hint={p.photo ? undefined : 'אין תמונה בכרטיס. מוסיפים תמונה בעמוד "מרצים ומדריכים".'}
+                        checked={!hidden.has(p.key)}
+                        onChange={(v) => setHidden((x) => { const n = new Set(x); if (v) n.delete(p.key); else n.add(p.key); return n; })} />
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-small text-muted">למפגש עוד אין מדריך או מרצה. בוחרים אותם בעריכת המפגש, והתמונות שלהם מופיעות כאן לבד.</p>
+                )}
+              </fieldset>
+            )}
+            <LogoPicker library={library.data ?? []} loading={library.isLoading} error={library.error} chosen={logoPaths}
+              onToggle={(path, on) => setLogoPaths((x) => (on ? [...x, path] : x.filter((y) => y !== path)))}
+              drawnOn={layout === 'people'} onPeople={() => setLayout('people')} />
             <fieldset>
               <legend className="mb-1.5 text-small font-medium">צבע הרקע</legend>
               <div className="flex flex-wrap gap-2">
@@ -390,5 +459,122 @@ function Choice({ on, onClick, children, row = false }: { on: boolean; onClick: 
       {on && <Tri className={cx("absolute start-3", row ? "top-1/2 -translate-y-1/2" : "top-[1.05rem]")} />}
       {children}
     </button>
+  );
+}
+
+/** One upload into the library (logos or photographs); the file is shrunk in the browser first. */
+function UploadButton({ kind, label, className = '' }: { kind: MarketingKind; label: string; className?: string }) {
+  const upload = useUploadMarketing();
+  const toast = useToast();
+  return (
+    <label className={cx('inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-[var(--radius-control)] border border-control-line bg-paper px-3.5 text-small font-semibold text-ink hover:border-ink has-[:focus-visible]:outline-3 has-[:focus-visible]:outline-ink', upload.isPending && 'opacity-60', className)}>
+      <input
+        type="file"
+        accept="image/jpeg,image/png,image/webp"
+        className="sr-only"
+        disabled={upload.isPending}
+        onChange={(x) => {
+          const f = x.target.files?.[0];
+          x.target.value = '';
+          if (!f) return;
+          upload.mutate({ file: f, kind }, {
+            onSuccess: () => toast.success(kind === 'logos' ? 'הלוגו נוסף לספרייה' : 'הצילום נוסף לספרייה'),
+            onError: (e) => toast.error(e instanceof ImageError ? e.message : errorMessage(e)),
+          });
+        }}
+      />
+      <Icon name="plus" size={18} />
+      {upload.isPending ? 'מעלה…' : label}
+    </label>
+  );
+}
+
+/** A library image as a blob: URL (so a canvas it is drawn on stays exportable); null while it loads or if it fails. */
+function useBlob(path: string) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    let made: string | null = null;
+    marketingImageUrl(path).then((u) => { made = u; if (alive) setUrl(u); else URL.revokeObjectURL(u); }, () => undefined);
+    return () => { alive = false; if (made) URL.revokeObjectURL(made); };
+  }, [path]);
+  return url;
+}
+
+function LibraryPhoto({ file, on, onPick }: { file: MarketingFile; on: boolean; onPick: (url: string) => void }) {
+  const url = useBlob(file.path);
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      aria-label="צילום מהספרייה"
+      disabled={!url}
+      onClick={async () => { const u = await marketingImageUrl(file.path); onPick(u); }}
+      className={cx('relative overflow-hidden rounded-[var(--radius-control)] bg-mist outline-offset-2', on ? 'ring-[3px] ring-ink' : 'ring-1 ring-edge hover:ring-ink/50')}
+    >
+      {url ? <img src={url} alt="" className="aspect-[4/5] w-full object-cover" /> : <span className="block aspect-[4/5] w-full" />}
+      {on && <span className="absolute inset-x-0 bottom-0 flex items-center gap-1 bg-ink/85 px-1.5 py-1 text-[0.72rem] font-semibold text-light"><Tri />נבחר</span>}
+    </button>
+  );
+}
+
+/** The sponsors' and suppliers' logos: pick which appear in the "בתודה ל…" row, add new ones, remove old ones. */
+function LogoPicker({ library, loading, error, chosen, onToggle, drawnOn, onPeople }: {
+  library: MarketingFile[]; loading: boolean; error: unknown; chosen: string[]; onToggle: (path: string, on: boolean) => void;
+  drawnOn: boolean; onPeople: () => void;
+}) {
+  const logos = library.filter((x) => x.kind === 'logos');
+  return (
+    <fieldset>
+      <legend className="mb-1.5 text-small font-medium">לוגואים של ספקים ותורמים (בתודה ל…)</legend>
+      {error ? <p className="text-small text-warn">לא הצלחנו לטעון את הספרייה: {errorMessage(error)}</p> : loading ? <p className="text-small text-muted">טוען…</p> : (
+        <div className="grid grid-cols-3 gap-2 sm:grid-cols-5 lg:grid-cols-3 2xl:grid-cols-5">
+          {logos.map((l) => <LogoTile key={l.path} file={l} on={chosen.includes(l.path)} onToggle={(v) => onToggle(l.path, v)} />)}
+        </div>
+      )}
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <UploadButton kind="logos" label="העלאת לוגו" />
+        {!drawnOn && chosen.length > 0 && (
+          <Button size="sm" variant="ghost" onClick={onPeople}>שורת התודה מופיעה בעיצוב "מרצה ומדריך": מעבר אליו</Button>
+        )}
+      </div>
+      <p className="mt-1.5 text-small text-muted">לוגו עם רקע שקוף (PNG) נראה הכי טוב. הספרייה משותפת לכל המפגשים.</p>
+    </fieldset>
+  );
+}
+
+function LogoTile({ file, on, onToggle }: { file: MarketingFile; on: boolean; onToggle: (v: boolean) => void }) {
+  const url = useBlob(file.path);
+  const remove = useDeleteMarketing();
+  const toast = useToast();
+  const confirm = useConfirm();
+  return (
+    <div className="relative">
+      <button
+        type="button"
+        aria-pressed={on}
+        aria-label={on ? 'לוגו נבחר: הסרה מהתמונה' : 'בחירת הלוגו לתמונה'}
+        onClick={() => onToggle(!on)}
+        className={cx('flex aspect-[3/2] w-full items-center justify-center rounded-[var(--radius-control)] bg-light px-2 pb-2 pt-8 outline-offset-2', on ? 'ring-[3px] ring-ink' : 'ring-1 ring-edge hover:ring-ink/50')}
+      >
+        {url ? <img src={url} alt="" className="max-h-full max-w-full object-contain" /> : null}
+        {on && <span className="absolute start-1 top-1"><Tri /></span>}
+      </button>
+      <button
+        type="button"
+        aria-label="מחיקת הלוגו מהספרייה"
+        title="מחיקה מהספרייה"
+        disabled={remove.isPending}
+        onClick={async () => {
+          const ok = await confirm({ title: 'למחוק את הלוגו מהספרייה?', body: 'הלוגו יימחק לכל המפגשים. תמונות שכבר הורדו לא משתנות.', confirm: 'מחיקה', cancel: 'לא, להשאיר', danger: true });
+          if (!ok) return;
+          if (on) onToggle(false);
+          remove.mutate(file.path, { onSuccess: () => toast.success('הלוגו נמחק מהספרייה'), onError: (e) => toast.error(errorMessage(e)) });
+        }}
+        className="absolute end-0.5 top-0.5 inline-flex h-7 w-7 items-center justify-center rounded-[var(--radius-control)] bg-paper/90 text-ink-soft hover:text-ink"
+      >
+        <Icon name="close" size={14} />
+      </button>
+    </div>
   );
 }

@@ -8,7 +8,7 @@ import { Icon } from '@/ui/Icon';
 import { useAssignees } from '@/features/followups/shared';
 import {
   DayShort, OVERDUE_DAYS, Progress, WEEKDAY_LETTER, WEEKDAY_NAME, dm, fmtHours, fmtMoney, fmtTotal, hhmm, isMine, sumHours,
-  useMeetingProgress, useOverdueTasks, useTasksBetween, useTickMany, useWho, weekStart,
+  useDismissMany, useMeetingProgress, useOverdueTasks, useTasksBetween, useTickMany, useWho, weekStart,
   type TaskEvent, type TaskWithEvent, type Who,
 } from './shared';
 import { Dot, TaskLine } from './TaskLine';
@@ -49,9 +49,9 @@ function byMeeting(list: TaskWithEvent[]): Group[] {
 }
 
 /** One meeting inside a day: its name and how ready it is, then its tasks; the meeting day's own tasks fold away. */
-function MeetingGroup({ group, progress, meta, foldDayOf, cap, action }: {
+function MeetingGroup({ group, progress, meta, foldDayOf, cap, action, onDismiss }: {
   group: Group; progress?: { done: number; total: number }; meta: (t: TaskWithEvent) => ReactNode;
-  foldDayOf?: boolean; cap?: number; action?: ReactNode;
+  foldDayOf?: boolean; cap?: number; action?: ReactNode; onDismiss?: (id: string) => void;
 }) {
   const [openDayOf, setOpenDayOf] = useState(false);
   const [all, setAll] = useState(false);
@@ -74,7 +74,7 @@ function MeetingGroup({ group, progress, meta, foldDayOf, cap, action }: {
           {action}
         </div>
       </div>
-      {shown.length > 0 && <ul className="divide-y divide-edge">{shown.map((t) => <TaskLine key={t.id} task={t} meta={meta(t)} />)}</ul>}
+      {shown.length > 0 && <ul className="divide-y divide-edge">{shown.map((t) => <TaskLine key={t.id} task={t} meta={meta(t)} onDismiss={onDismiss && (() => onDismiss(t.id))} />)}</ul>}
       {cap && rest.length > cap && (
         <button type="button" onClick={() => setAll((v) => !v)} aria-expanded={all} className="inline-flex min-h-11 items-center text-small font-semibold text-tide hover:underline">
           {all ? 'הצגת פחות' : <>ועוד <span className="num mx-1">{rest.length - cap}</span> במפגש הזה</>}
@@ -96,7 +96,7 @@ function MeetingGroup({ group, progress, meta, foldDayOf, cap, action }: {
               {dayOfOpen.length === 0 && ' · בוצעו'}
             </span>
           </button>
-          {openDayOf && <ul className="divide-y divide-edge">{dayOf.map((t) => <TaskLine key={t.id} task={t} meta={meta(t)} />)}</ul>}
+          {openDayOf && <ul className="divide-y divide-edge">{dayOf.map((t) => <TaskLine key={t.id} task={t} meta={meta(t)} onDismiss={onDismiss && (() => onDismiss(t.id))} />)}</ul>}
         </>
       )}
     </li>
@@ -118,6 +118,7 @@ export function WeekView() {
   const overdue = useOverdueTasks();
   const unpaid = useUnpaidPast();
   const tickMany = useTickMany();
+  const dismissMany = useDismissMany();
   const { name: staffName } = useAssignees();
 
   const keep = useMemo(() => (who === 'team' ? () => true : (t: TaskWithEvent) => isMine(t, myId)), [who, myId]);
@@ -201,7 +202,7 @@ export function WeekView() {
             </button>
             {overdueOpen && (
               <>
-                <p className="px-4 text-small text-muted sm:px-5">משימות באיחור שעוד לא סומנו (עד <span className="num">{OVERDUE_DAYS}</span> ימים אחורה). אם כבר נעשו, מסמנים וזהו.</p>
+                <p className="px-4 text-small text-muted sm:px-5">משימות באיחור שעוד לא סומנו (עד <span className="num">{OVERDUE_DAYS}</span> ימים אחורה). אם כבר נעשו, מסמנים וזהו. אם לא רלוונטיות, לוחצים ✕ או "לא רלוונטי".</p>
                 <ul className="divide-y divide-edge px-4 sm:px-5" aria-label="מהימים הקודמים">
                   {(allOverdueMeetings ? overdueGroups : overdueGroups.slice(0, CAP)).map((g) => (
                     <MeetingGroup
@@ -210,11 +211,18 @@ export function WeekView() {
                       progress={progress.data?.get(g.event.id)}
                       meta={(t) => meta(t, true)}
                       cap={CAP}
+                      onDismiss={(id) => dismissMany.mutate([id])}
                       action={g.tasks.length > 1 && (
-                        <Button size="sm" variant="ghost" icon="check" disabled={tickMany.isPending} onClick={() => tickMany.mutate(g.tasks.map((t) => t.id))}
-                          aria-label={`סימון ${g.tasks.length} המשימות של ${g.event.title} כבוצעו`}>
-                          סימון כולן כבוצעו
-                        </Button>
+                        <>
+                          <Button size="sm" variant="ghost" icon="check" disabled={tickMany.isPending} onClick={() => tickMany.mutate(g.tasks.map((t) => t.id))}
+                            aria-label={`סימון ${g.tasks.length} המשימות של ${g.event.title} כבוצעו`}>
+                            סימון כולן כבוצעו
+                          </Button>
+                          <Button size="sm" variant="ghost" icon="close" disabled={dismissMany.isPending} onClick={() => dismissMany.mutate(g.tasks.map((t) => t.id))}
+                            aria-label={`הסרת ${g.tasks.length} המשימות של ${g.event.title} כלא רלוונטיות`}>
+                            לא רלוונטי
+                          </Button>
+                        </>
                       )}
                     />
                   ))}

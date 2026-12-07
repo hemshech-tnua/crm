@@ -16,7 +16,7 @@ import { ownToken } from './device';
 import { availability } from './EventTicket';
 import { keepName, timeRange } from './eventText';
 import { bookable, ctaLabel, program } from './friday/model';
-import { wazeUrl, usePageTitle } from './shared';
+import { navLinks, wazeUrl, usePageTitle } from './shared';
 import { trackingQuery } from './tracking';
 
 /** 'inline': the people and the lecture shown on the registration page itself (h2, like the page). */
@@ -296,9 +296,15 @@ function Facts({ event: e, mode }: { event: PublicEvent; mode: Mode }) {
         {e.location && (
           <Fact term="איפה">
             {e.location}
-            <a href={wazeUrl(e.location)} target="_blank" rel="noopener noreferrer" className="-my-1 flex min-h-11 w-fit items-center font-semibold text-tide underline underline-offset-4">
-              ניווט ב־Waze<span className="sr-only"> (נפתח בחלון חדש)</span>
-            </a>
+            <span className="flex flex-wrap gap-x-4">
+              <a href={navLinks(e)?.waze ?? wazeUrl(e.location)} target="_blank" rel="noopener noreferrer" className="-my-1 flex min-h-11 w-fit items-center font-semibold text-tide underline underline-offset-4">
+                ניווט ב־Waze<span className="sr-only"> (נפתח בחלון חדש)</span>
+              </a>
+              <a href={navLinks(e)?.google} target="_blank" rel="noopener noreferrer" className="-my-1 flex min-h-11 w-fit items-center font-semibold text-tide underline underline-offset-4">
+                Google Maps<span className="sr-only"> (נפתח בחלון חדש)</span>
+              </a>
+            </span>
+            {e.arrival_notes && <span className="mt-1 block whitespace-pre-line text-small text-ink-soft">{e.arrival_notes}</span>}
           </Fact>
         )}
         {isPriced(e.price) && (

@@ -14,7 +14,7 @@
 import { LOGO_PATHS } from '@/ui/Logo';
 
 export type PostFormat = 'portrait' | 'square' | 'story';
-export type PostLayout = 'photo' | 'shapes' | 'program';
+export type PostLayout = 'photo' | 'shapes' | 'program' | 'people';
 /** navy: navy ground, beige shapes and type · beige: the reverse. The book gives both equal status. */
 export type PostTheme = 'navy' | 'beige';
 
@@ -54,12 +54,24 @@ export type PhotoArt = {
   modest?: boolean;
 };
 
+/** Someone shown on the "people" layout: their portrait (already loaded) and two short lines under it. */
+export type PostPerson = { img: HTMLImageElement | null; name: string; role: string };
+
 export type PostDesign = {
   layout: PostLayout;
   theme: PostTheme;
   /** the photograph for the photo layout (already loaded) */
   photo?: HTMLImageElement | null;
   art?: PhotoArt;
+  /** the "people" layout: the instructor and the speaker (up to two) */
+  people?: PostPerson[];
+  /** sponsors' and suppliers' logos for the "בתודה ל…" row (already loaded); drawn on the people layout */
+  logos?: HTMLImageElement[];
+  /**
+   * Hook for stage 2 ("הערות לעיצוב", a chat that adjusts the invitation): free-form overrides a later model call may
+   * set, applied by the layouts that read them. Nothing sets it yet.
+   */
+  tweaks?: Partial<{ titleScale: number; peopleScale: number }>;
 };
 
 export const POST_SIZE: Record<PostFormat, { w: number; h: number }> = {
@@ -711,6 +723,7 @@ export function drawPost(canvas: HTMLCanvasElement, c: PostContent, format: Post
   ctx.fillStyle = f.ground;
   ctx.fillRect(0, 0, f.W, f.H);
   if (design.layout === 'program') return drawProgram(ctx, c, f);
+  if (design.layout === 'people') return drawPeoplePost(ctx, c, f, design.people ?? [], design.logos ?? [], design.tweaks);
   const photo = design.layout === 'photo' ? design.photo : null;
   if (f.story) return drawStory(ctx, c, f, photo ?? null, design.art);
   if (photo) return drawPhotoPost(ctx, c, f, photo, design.art);
@@ -873,6 +886,127 @@ function drawShapesPost(ctx: CanvasRenderingContext2D, c: PostContent, f: Frame)
   drawLogo(ctx, right, f.logoTop, f.logoH, fg);
   body.draw(f.bottom - body.h);
   side.draw(f.bottom - side.h);
+}
+
+// ───────────── the people layout ─────────────
+
+/** Draws `img` to cover the box [x, y, w, h], cropped around its upper middle (faces sit high in a portrait). */
+function coverImage(ctx: CanvasRenderingContext2D, img: HTMLImageElement, x: number, y: number, w: number, h: number) {
+  const iw = img.naturalWidth || img.width;
+  const ih = img.naturalHeight || img.height;
+  if (!iw || !ih) return;
+  const k = Math.max(w / iw, h / ih);
+  const sw = w / k;
+  const sh = h / k;
+  const sx = (iw - sw) / 2;
+  const sy = Math.max(0, Math.min(ih - sh, (ih - sh) * 0.3));
+  ctx.drawImage(img, sx, sy, sw, sh, x, y, w, h);
+}
+
+/**
+ * "בתודה ל…": the sponsors' and suppliers' logos in a band across the bottom, on a light card so a dark or coloured
+ * logo reads on either ground. Each logo is scaled to one height (wide ones are capped in width). Returns its height.
+ */
+function creditsBlock(ctx: CanvasRenderingContext2D, logos: HTMLImageElement[], f: Frame): Block {
+  if (!logos.length) return EMPTY;
+  const { inner, right, M } = f;
+  const labelS = f.square ? 24 : 26;
+  const pad = 22;
+  let lh = f.square ? 58 : 66;
+  const gap = 34;
+  const widths = (h: number) => logos.map((l) => Math.min(h * 3.2, (l.naturalWidth || l.width) / Math.max(1, l.naturalHeight || l.height) * h));
+  ctx.font = font(600, labelS);
+  const labelW = ctx.measureText('בתודה ל־').width + 24;
+  const room = inner - pad * 2 - labelW;
+  while (lh > 34 && widths(lh).reduce((a, b) => a + b, 0) + gap * (logos.length - 1) > room) lh -= 2;
+  const ws = widths(lh);
+  const h = lh + pad * 2;
+  return {
+    h,
+    draw: (top) => {
+      ctx.fillStyle = f.ground === NAVY ? BEIGE : '#F7F0E0';
+      ctx.fillRect(M, top, inner, h);
+      ctx.font = font(600, labelS);
+      ctx.fillStyle = NAVY;
+      rtl(ctx);
+      ctx.fillText('בתודה ל־', right - pad, top + h / 2 + labelS * 0.36);
+      let x = right - pad - labelW;
+      logos.forEach((l, i) => {
+        if (x - ws[i] < M + pad - 1) return;
+        ctx.drawImage(l, x - ws[i], top + pad, ws[i], lh);
+        x -= ws[i] + gap;
+      });
+    },
+  };
+}
+
+/**
+ * The "people" invitation: the headline, then the instructor's and the speaker's portraits side by side with their
+ * names and roles, then when and where and the call to action, and the "בתודה ל…" row at the bottom when there are
+ * logos. A run of stripes enters from the top-left corner (the logo holds the top-right).
+ */
+function drawPeoplePost(ctx: CanvasRenderingContext2D, c: PostContent, f: Frame, people: PostPerson[], logos: HTMLImageElement[], tweaks?: PostDesign['tweaks']) {
+  const { W, right, inner, fg, ground, square, story } = f;
+  const shown = people.filter((p) => p.img || p.name).slice(0, 2);
+  // the stripes: a short run in the top-left corner, clear of the logo
+  const runW = Math.round(W * (square ? 0.26 : 0.3));
+  stripeRect(ctx, [0, 0, runW, f.logoTop + f.logoH + 20], story ? 26 : 22, fg, 'fall', runW * 0.15);
+  drawLogo(ctx, right, f.logoTop, f.logoH, fg);
+
+  const credits = creditsBlock(ctx, logos, f);
+  const tScale = tweaks?.titleScale ?? 1;
+  let head: Block & { s: number } = headlineBlock(ctx, c, right, inner, (square ? 92 : story ? 118 : 104) * tScale, 2, fg);
+  const ds = square ? 30 : story ? 38 : 33;
+  const when = linesBlock(ctx, [whenLines(ctx, c, ds * 1.15, 26, inner)], right, fg);
+  const place = c.place ? linesBlock(ctx, [wrapped(ctx, c.place, 500, ds, inner, 2)], right, fg) : EMPTY;
+  const cta = stack([[ctaBlock(ctx, c.cta, right, square ? 32 : 36, inner, fg, ground), 0], [linkBlock(ctx, c.link, right, 28, inner, fg), 14]]);
+  const details = stack([[when, 0], [place, Math.round(ds * 0.4)], [cta, Math.round(ds * 0.9)]]);
+
+  const headTop = f.logoTop + f.logoH + (square ? 34 : 48);
+  const bottom = f.bottom - (credits.h ? credits.h + (square ? 26 : 34) : 0);
+  // the people need room: shrink the headline before the portraits get small
+  if (bottom - details.h - headTop - head.h < (square ? 330 : 430) && head.s > 70) {
+    head = headlineBlock(ctx, c, right, inner, Math.max(64, head.s * 0.8), 2, fg);
+  }
+  head.draw(headTop);
+
+  const gapY = square ? 28 : 40;
+  const peopleTop = headTop + head.h + gapY;
+  const peopleBottom = bottom - details.h - gapY;
+  if (shown.length) {
+    const n = shown.length;
+    const colGap = 32;
+    const colW = (inner - colGap * (n - 1)) / n;
+    const nameS = square ? 30 : story ? 40 : 34;
+    const roleS = square ? 24 : story ? 30 : 26;
+    const textH = nameS * 1.25 + roleS * 1.35 + 14;
+    const pScale = tweaks?.peopleScale ?? 1;
+    const photoH = Math.max(120, Math.min((peopleBottom - peopleTop - textH) * pScale, colW * 1.25));
+    const photoW = Math.min(colW, photoH * 0.8);
+    shown.forEach((p, i) => {
+      const colRight = right - i * (colW + colGap);
+      const px = colRight - photoW;
+      if (p.img) coverImage(ctx, p.img, px, peopleTop, photoW, photoH);
+      else {
+        ctx.fillStyle = fg;
+        ctx.globalAlpha = 0.12;
+        ctx.fillRect(px, peopleTop, photoW, photoH);
+        ctx.globalAlpha = 1;
+      }
+      let y = peopleTop + photoH + 14 + nameS * CAP;
+      ctx.fillStyle = fg;
+      rtl(ctx);
+      ctx.font = font(700, fitSize(ctx, p.name, 700, nameS, nameS * 0.7, photoW));
+      ctx.fillText(p.name, colRight, y, photoW);
+      if (p.role) {
+        y += nameS * DESC + roleS * 1.1;
+        ctx.font = font(400, fitSize(ctx, p.role, 400, roleS, roleS * 0.75, photoW));
+        ctx.fillText(p.role, colRight, y, photoW);
+      }
+    });
+  }
+  details.draw(bottom - details.h);
+  if (credits.h) credits.draw(f.bottom - credits.h);
 }
 
 /** A story (1080×1920): one column, the CTA right after the details, all clear of Instagram's bars. */

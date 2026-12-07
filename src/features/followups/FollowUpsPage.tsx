@@ -9,7 +9,7 @@ import { errorMessage, must } from '@/lib/errors';
 import { FOLLOWUP_TYPE_LABEL, UNASSIGNED_LABEL, taskOutcome, taskTitle } from '@/lib/labels';
 import { telLink } from '@/lib/phone';
 import { Badge, Button, EmptyState, ErrorBox, FilterChips, IconButton, PageHeader, Panel, Skeleton, Tabs, cx } from '@/ui/kit';
-import { useToast } from '@/ui/feedback';
+import { useConfirm, useToast } from '@/ui/feedback';
 import { Icon } from '@/ui/Icon';
 import { PersonLink, ago, daysUntil, useNextOpenEvent, type EventForMessage } from '@/features/participants/shared';
 import {
@@ -170,6 +170,29 @@ function useTakeFree() {
   });
 }
 
+/** "לא רלוונטי": cancels open follow-ups (status "בוטלה", nothing is sent); undo opens them again. */
+function useCancelMany() {
+  const toast = useToast();
+  const invalidate = useInvalidateTasks();
+  const write = async (ids: string[], status: 'cancelled' | 'open') => {
+    const { data, error } = await supabase.from('follow_ups').update({ status })
+      .in('id', ids).eq('status', status === 'cancelled' ? 'open' : 'cancelled').select('id');
+    if (error) throw error;
+    return (data ?? []).map((r: { id: string }) => r.id);
+  };
+  return useMutation({
+    mutationFn: (ids: string[]) => write(ids, 'cancelled'),
+    onSuccess: (done) => {
+      invalidate();
+      if (!done.length) return;
+      toast.undo(done.length === 1 ? 'המשימה בוטלה' : `${done.length} משימות בוטלו`, () => {
+        write(done, 'open').then(() => invalidate(), (e) => toast.error(errorMessage(e)));
+      });
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+}
+
 // ───────────── one meeting's follow-ups ─────────────
 
 /** The head of the list when it shows one meeting's follow-ups: which meeting, and "לקחת את כולן". */
@@ -184,6 +207,18 @@ function EventScope({ eventId, tasks, loading, onClear }: { eventId: string; tas
   const event = fromTask ?? ev.data;
   const free = tasks.filter((t) => !t.assignee_id);
   const take = useTakeFree();
+  const cancel = useCancelMany();
+  const confirm = useConfirm();
+  const cancelAll = async () => {
+    const ok = await confirm({
+      title: 'לבטל את כל משימות המעקב של המפגש?',
+      body: <>{tasks.length === 1 ? 'המשימה הפתוחה תבוטל' : <><span className="num">{tasks.length}</span> המשימות הפתוחות יבוטלו</>}. שום הודעה לא נשלחת, והן עוברות ל"סגורות". אפשר לבטל מיד אחרי.</>,
+      confirm: 'ביטול כל המשימות',
+      cancel: 'לא, להשאיר',
+      danger: true,
+    });
+    if (ok) cancel.mutate(tasks.map((t) => t.id));
+  };
   return (
     <section aria-label="משימות של מפגש אחד" className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-[var(--radius-panel)] border border-edge border-s-[3px] border-s-ink bg-paper px-4 py-3 sm:px-5">
       <div className="min-w-0 flex-1">
@@ -199,7 +234,10 @@ function EventScope({ eventId, tasks, loading, onClear }: { eventId: string; tas
             {free.length === tasks.length ? 'לקחת את כולן' : <>לקחת את <span className="num">{free.length}</span> שבלי אחראי</>}
           </Button>
         )}
-        <Button variant="ghost" icon="close" onClick={onClear}>לכל המשימות</Button>
+        {tasks.length > 0 && (
+          <Button variant="secondary" icon="close" busy={cancel.isPending} onClick={cancelAll}>לא רלוונטי: ביטול כולן</Button>
+        )}
+        <Button variant="ghost" onClick={onClear}>לכל המשימות</Button>
       </div>
     </section>
   );
@@ -222,6 +260,28 @@ function TaskGroups({ tasks, nextEvent, showAssignee, empty }: { tasks: TaskRow[
     return g.filter((x) => x.items.length);
   }, [tasks]);
   const [doing, setDoing] = useState<{ kind: 'done' | 'edit' | 'msg'; task: TaskRow } | null>(null);
+  // choosing several tasks to cancel at once ("לא רלוונטי")
+  const [picking, setPicking] = useState(false);
+  const [picked, setPicked] = useState<Set<string>>(() => new Set());
+  const cancel = useCancelMany();
+  const confirm = useConfirm();
+  const pick = (ids: string[], on: boolean) => setPicked((cur) => {
+    const n = new Set(cur);
+    for (const id of ids) { if (on) n.add(id); else n.delete(id); }
+    return n;
+  });
+  const chosen = tasks.filter((t) => picked.has(t.id));
+  const cancelChosen = async () => {
+    const ok = await confirm({
+      title: chosen.length === 1 ? 'לבטל את המשימה?' : `לבטל ${chosen.length} משימות?`,
+      body: 'שום הודעה לא נשלחת. המשימות עוברות ל"סגורות" עם הסטטוס "בוטלה", ואפשר לבטל מיד אחרי.',
+      confirm: chosen.length === 1 ? 'ביטול המשימה' : 'ביטול המשימות',
+      cancel: 'לא, להשאיר',
+      danger: true,
+    });
+    if (!ok) return;
+    cancel.mutate(chosen.map((t) => t.id), { onSuccess: () => { setPicked(new Set()); setPicking(false); } });
+  };
   // one "לקחת" for the whole list (not a mutation per row); a row shows it only while it has nobody in charge
   const me = useMe();
   const take = useTakeFree();
@@ -231,16 +291,40 @@ function TaskGroups({ tasks, nextEvent, showAssignee, empty }: { tasks: TaskRow[
   if (!tasks.length) return <Panel>{empty}</Panel>;
   return (
     <div className="flex flex-col gap-5">
+      {/* while choosing, the action stays in view (top of the screen) however far the list scrolls */}
+      <div className={cx('flex flex-wrap items-center gap-2', picking && 'sticky top-0 z-10 -mx-4 border-b border-edge bg-light px-4 py-2 sm:mx-0 sm:px-0')}>
+        {picking ? (
+          <>
+            <Button variant="danger" icon="close" disabled={!chosen.length} busy={cancel.isPending} onClick={cancelChosen}>
+              {`ביטול המשימות שנבחרו (${chosen.length})`}
+            </Button>
+            <Button variant="ghost" onClick={() => pick(tasks.map((t) => t.id), chosen.length < tasks.length)}>
+              {chosen.length < tasks.length ? `בחירת כולן (${tasks.length})` : 'ניקוי הבחירה'}
+            </Button>
+            <Button variant="ghost" onClick={() => { setPicking(false); setPicked(new Set()); }}>סיום</Button>
+          </>
+        ) : (
+          <Button size="sm" variant="secondary" icon="check" onClick={() => setPicking(true)}>בחירת משימות לביטול</Button>
+        )}
+      </div>
       {groups.map((g) => (
         <section key={g.key} aria-labelledby={`g-${g.key}`}>
           <h2 id={`g-${g.key}`} className={cx('mb-2 flex items-center gap-2 text-heading font-semibold', g.key === 'late' ? 'text-bad' : 'text-ink')}>
             {g.key === 'late' && <Icon name="alert" size={16} />}
             {g.title}
             <span className="num text-small font-medium text-muted">({g.items.length})</span>
+            {picking && (
+              <button type="button" onClick={() => pick(g.items.map((t) => t.id), !g.items.every((t) => picked.has(t.id)))}
+                className="ms-auto inline-flex min-h-11 items-center text-small font-semibold text-tide hover:underline">
+                {g.items.every((t) => picked.has(t.id)) ? 'ניקוי הקבוצה' : 'בחירת כל הקבוצה'}
+              </button>
+            )}
           </h2>
           <ul className="flex flex-col divide-y divide-edge overflow-hidden rounded-[var(--radius-panel)] border border-edge bg-paper">
             {g.items.map((t) => (
-              <TaskItem key={t.id} task={t} showAssignee={showAssignee} onAct={(kind) => setDoing({ kind, task: t })} onTake={onTake} taking={taking === t.id} />
+              <TaskItem key={t.id} task={t} showAssignee={showAssignee} onAct={(kind) => setDoing({ kind, task: t })} onTake={onTake} taking={taking === t.id}
+                picking={picking} picked={picked.has(t.id)} onPick={(v) => pick([t.id], v)}
+                onCancel={() => cancel.mutate([t.id])} />
             ))}
           </ul>
         </section>
@@ -261,13 +345,19 @@ function DueText({ date }: { date: string | null }) {
   return <span>יעד: <span className="tabular-nums">{fmtListDate(date, { weekday: false, time: false })}</span></span>;
 }
 
-function TaskItem({ task: t, showAssignee, onAct, onTake, taking }: {
+function TaskItem({ task: t, showAssignee, onAct, onTake, taking, picking = false, picked = false, onPick, onCancel }: {
   task: TaskRow; showAssignee: boolean; onAct: (k: 'done' | 'edit' | 'msg') => void; onTake?: (id: string) => void; taking: boolean;
+  picking?: boolean; picked?: boolean; onPick?: (v: boolean) => void; onCancel?: () => void;
 }) {
   const { name } = useAssignees();
   const p = t.participant;
   return (
-    <li className="flex flex-col gap-3 px-4 py-3.5 sm:px-5 lg:flex-row lg:items-center lg:justify-between">
+    <li className={cx('flex flex-col gap-3 px-4 py-3.5 sm:px-5 lg:flex-row lg:items-center lg:justify-between', picked && 'bg-mist/60')}>
+      <div className="flex min-w-0 items-start gap-3">
+      {picking && (
+        <input type="checkbox" checked={picked} onChange={(e) => onPick?.(e.target.checked)}
+          aria-label={`בחירה לביטול: ${p?.full_name ?? taskTitle(t.title)}`} className="mt-1.5 h-5 w-5 shrink-0 accent-[var(--color-ink)]" />
+      )}
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           {p ? <PersonLink id={p.id} name={p.full_name} className="text-heading" /> : <span className="text-muted">פרטים נמחקו</span>}
@@ -308,6 +398,7 @@ function TaskItem({ task: t, showAssignee, onAct, onTake, taking }: {
           )}
         </p>
       </div>
+      </div>
       {/* one quiet "done" per row; the only navy button on the page is "משימה חדשה" */}
       <div className="flex shrink-0 items-center gap-1">
         <Button size="sm" variant="secondary" icon="check" onClick={() => onAct('done')} className="me-1">בוצעה</Button>
@@ -320,6 +411,7 @@ function TaskItem({ task: t, showAssignee, onAct, onTake, taking }: {
             </a>
           </>
         )}
+        {onCancel && !picking && <IconButton icon="close" label={`לא רלוונטי: ביטול המשימה${p?.full_name ? ` של ${p.full_name}` : ''}`} title="לא רלוונטי" onClick={onCancel} />}
         <IconButton icon="edit" label="עריכה: אחראי, תאריך יעד או ביטול" onClick={() => onAct('edit')} />
       </div>
     </li>

@@ -81,6 +81,8 @@ export type EventRow = {
   /** The provider's payment page for two people (price × 2): the form offers coming with a partner or a friend only with it. */
   pair_payment_url: string | null;
   payment_note: string | null;
+  arrival_notes: string | null;
+  maps_url: string | null;
   /** What the lecture is about, on the public meeting page; up to 600 characters. */
   lecture_description: string | null;
 };
@@ -295,6 +297,10 @@ export type PublicEvent = {
   /** The payment link for two people (registrant + companion); only with a fee and a payment link. */
   pair_payment_url?: string | null;
   payment_note?: string | null;
+  /** How to get inside once there (e.g. which entrance, which floor), shown with the navigation links. */
+  arrival_notes?: string | null;
+  /** A map or navigation link that overrides the one built from the address (Waze or Google Maps). */
+  maps_url?: string | null;
   invited_by?: string | null;
   ref_source?: string | null;
   /** What the lecture is about (meeting details view). */

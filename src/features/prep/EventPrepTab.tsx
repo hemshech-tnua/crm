@@ -1,4 +1,5 @@
 import { useMemo, useState, type FormEvent } from 'react';
+import { Link } from 'react-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/lib/supabase';
 import { useSpeakers, type EventWithStats } from '@/lib/data';
@@ -12,7 +13,7 @@ import { useAssignees } from '@/features/followups/shared';
 import { useShifts } from '@/features/volunteers/queries';
 import { slotsFor, type Shift } from '@/features/volunteers/model';
 import {
-  Progress, TickBox, DayShort, byDue, fmtHours, fmtTotal, isOverdue, sumHours, useEventTasks, usePrepTemplates, useTickMany, useToggleTask,
+  Progress, TickBox, DayShort, byDue, fmtHours, fmtTotal, isOverdue, sumHours, useDismissMany, useEventTasks, usePrepTemplates, useTickMany, useToggleTask,
 } from './shared';
 import { Dot, TaskLine } from './TaskLine';
 import { TaskDialog } from './TaskDialog';
@@ -56,6 +57,8 @@ export function EventPrepTab({ event }: { event: EventWithStats }) {
   const speakers = useSpeakers();
   const toggle = useToggleTask();
   const tickMany = useTickMany();
+  const dismissMany = useDismissMany();
+  const confirmClose = useConfirm();
   const [editing, setEditing] = useState<EventTask | 'new' | null>(null);
   const day = ilParts(event.starts_at).date;
   const today = todayIl();
@@ -165,7 +168,21 @@ export function EventPrepTab({ event }: { event: EventWithStats }) {
       <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <Panel
           title="משימות"
-          actions={<Button size="sm" variant="secondary" icon="plus" onClick={() => setEditing('new')}>הוספת משימה</Button>}
+          actions={<div className="flex flex-wrap gap-2">
+            {tasks.some((t) => !t.done_at) && (
+              <Button size="sm" variant="ghost" icon="close" disabled={dismissMany.isPending} onClick={async () => {
+                const open = all.filter((t) => !t.done_at && !t.dismissed);
+                const ok = await confirmClose({
+                  title: 'לסגור את כל המשימות הפתוחות של המפגש?',
+                  body: <>{open.length === 1 ? 'משימה אחת פתוחה תוסר' : <><span className="num">{open.length}</span> משימות ופריטי ציוד שעוד לא סומנו יוסרו</>} מהרשימה של המפגש הזה, ולא יופיעו יותר ב"השבוע שלי". התבנית לא משתנה, ואפשר לבטל מיד אחרי.</>,
+                  confirm: 'סגירת המשימות הפתוחות',
+                  cancel: 'לא, להשאיר',
+                });
+                if (ok) dismissMany.mutate(open.map((t) => t.id));
+              }}>סגירת כל המשימות של המפגש</Button>
+            )}
+            <Button size="sm" variant="secondary" icon="plus" onClick={() => setEditing('new')}>הוספת משימה</Button>
+          </div>}
           padded={false}
         >
           {STAGES.map(({ key, label }) => {
@@ -188,6 +205,7 @@ export function EventPrepTab({ event }: { event: EventWithStats }) {
                         key={t.id}
                         task={t}
                         onEdit={() => setEditing(t)}
+                        onDismiss={() => dismissMany.mutate([t.id])}
                         meta={<>
                           {t.due_date ? <DayShort day={t.due_date} time={t.due_time} className={cx(isOverdue(t, today) && 'font-semibold text-warn')} /> : <span>בלי תאריך</span>}
                           {t.hours ? <><Dot /><span>{fmtHours(t.hours)}</span></> : null}
@@ -217,6 +235,12 @@ export function EventPrepTab({ event }: { event: EventWithStats }) {
               <button type="button" disabled={init.isPending} onClick={() => init.mutate()} className="inline-flex min-h-11 items-center font-semibold text-tide hover:underline">הוספה מהתבנית</button>
             </p>
           )}
+          <p className="flex flex-wrap items-center gap-x-2 border-t border-edge px-4 py-2 text-small text-muted sm:px-5">
+            משימה שלא מתאימה למפגש? ✕ מסיר אותה מהמפגש הזה בלבד.
+            <Link to={`/app/prep?tab=template&type=${event.type}`} className="inline-flex min-h-11 items-center font-semibold text-tide hover:underline">
+              עריכת רשימת המשימות הקבועה ל{event.type === 'friday' ? 'מפגשי שישי' : event.type === 'bonfire' ? 'ערבי מדורה' : 'מפגשים אחרים'}
+            </Link>
+          </p>
         </Panel>
 
         <EquipmentPanel eventId={event.id} items={equipment} />

@@ -41,6 +41,8 @@ type Form = {
   payment_url: string;
   pair_payment_url: string;
   payment_note: string;
+  arrival_notes: string;
+  maps_url: string;
 };
 type Errors = Partial<Record<keyof Form | 'form', string>>;
 
@@ -106,6 +108,8 @@ function newForm(settings: Settings | undefined, sites: Site[], taken: Set<strin
     payment_url: '',
     pair_payment_url: '',
     payment_note: '',
+    arrival_notes: '',
+    maps_url: '',
   };
 }
 
@@ -138,6 +142,8 @@ function formFromEvent(e: EventRow): Form {
     payment_url: e.payment_url ?? '',
     pair_payment_url: e.pair_payment_url ?? '',
     payment_note: e.payment_note ?? '',
+    arrival_notes: e.arrival_notes ?? '',
+    maps_url: e.maps_url ?? '',
   };
 }
 
@@ -215,6 +221,8 @@ function validate(f: Form, before: Pick<EventRow, 'status' | 'price' | 'payment_
     errors.payment_url = 'מפגש בתשלום נפתח להרשמה רק עם קישור לתשלום. אפשר להוסיף קישור, או לבחור סטטוס טיוטה או הרשמה סגורה.';
   }
   if (f.payment_note.length > 200) errors.payment_note = 'עד 200 תווים.';
+  if (f.arrival_notes.length > 600) errors.arrival_notes = 'עד 600 תווים.';
+  if (f.maps_url.trim() && !isPaymentUrl(withHttps(f.maps_url))) errors.maps_url = 'הקישור צריך להתחיל ב־https:// (עד 500 תווים).';
   if (errors.date || errors.start || errors.end) return { errors };
 
   const starts = fromIl(f.date, f.start);
@@ -320,6 +328,8 @@ function EventForm({ event, initial, sites, speakers }: { event?: EventRow; init
         payment_url: withHttps(f.payment_url) || null,
         pair_payment_url: withHttps(f.pair_payment_url) || null,
         payment_note: f.payment_note.trim() || null,
+        arrival_notes: f.arrival_notes.trim() || null,
+        maps_url: withHttps(f.maps_url) || null,
         ...(lockedStatus ? {} : { status: f.status }),
       };
       if (event) {
@@ -476,7 +486,29 @@ function EventForm({ event, initial, sites, speakers }: { event?: EventRow; init
             {!f.site_id && <option value="">בחירה</option>}
             {sites.filter((s) => s.is_active || s.id === f.site_id).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
           </Select>
-          <Input label="כתובת או מקום מדויק" value={f.location} onChange={(e) => set('location', e.target.value)} error={errors.location} maxLength={200} hint="מוצג בעמוד ההרשמה" />
+          <Input label="כתובת או מקום מדויק" value={f.location} onChange={(e) => set('location', e.target.value)} error={errors.location} maxLength={200} hint="מוצג בעמוד ההרשמה, עם כפתורי ניווט ב־Waze וב־Google Maps" />
+          <Input
+            label="קישור ניווט (לא חובה)"
+            dir="ltr"
+            value={f.maps_url}
+            onChange={(e) => set('maps_url', e.target.value)}
+            onBlur={() => { const url = withHttps(f.maps_url); if (url !== f.maps_url) set('maps_url', url); }}
+            error={errors.maps_url}
+            maxLength={500}
+            placeholder="https://"
+            hint="קישור מ־Waze או מ־Google Maps לנקודה המדויקת (למשל החניון או הכניסה). בלי קישור, הניווט נבנה מהכתובת."
+          />
+          <Textarea
+            className="sm:col-span-2"
+            label="הוראות הגעה (לא חובה)"
+            value={f.arrival_notes}
+            onChange={(e) => set('arrival_notes', e.target.value)}
+            error={errors.arrival_notes}
+            maxLength={600}
+            rows={3}
+            placeholder="למשל: נכנסים מהכניסה הראשית של הולמס פלייס, עולים לקומה 2, ואיתי מחכה ליד הקבלה."
+            hint="מוצג בעמוד ההרשמה ובקישור האישי, מתחת לכפתורי הניווט"
+          />
         </div>
       </Panel>
 
