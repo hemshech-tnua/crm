@@ -280,7 +280,8 @@ function ClosedState({ event: e, home }: { event: PublicEvent; home: string }) {
   );
 }
 
-type Party = 'alone' | 'partner' | 'friend';
+// owner (9 Dec 2026): a partner only, no friend option on the form (the database still accepts 'friend')
+type Party = 'alone' | 'partner';
 type CompanionErrors = { name?: string; phone?: string };
 
 function RegisterForm({ event, sources, refCode, utm, onDone }: {
@@ -407,7 +408,6 @@ function RegisterForm({ event, sources, refCode, utm, onDone }: {
             options={[
               { value: 'alone', label: <>לבד <span className="text-ink-soft">· <span className="num">{fmtMoney(event.price)}</span></span></> },
               { value: 'partner', label: <>עם בן או בת זוג <span className="text-ink-soft">· <span className="num">{fmtMoney(Number(event.price) * 2)}</span> לשניכם</span></> },
-              { value: 'friend', label: <>עם חבר או חברה <span className="text-ink-soft">· <span className="num">{fmtMoney(Number(event.price) * 2)}</span> לשניכם</span></> },
             ]}
             value={party}
             onChange={(v) => { setParty(v); setCompErrors({}); }}
@@ -415,7 +415,7 @@ function RegisterForm({ event, sources, refCode, utm, onDone }: {
           {together && (
             <div className="flex flex-col gap-5 rounded-[var(--radius-control)] border-s-[3px] border-ink bg-mist px-3.5 py-3.5">
               <p className="text-small text-ink-soft">
-                {party === 'partner' ? 'הפרטים של בן או בת הזוג' : 'הפרטים של החבר או החברה'}: נרשום גם אותם, כדי שיקבלו תזכורת ויוכלו לעשות צ׳ק־אין בכניסה. משלמים פעם אחת על שניכם.
+                הפרטים של בן או בת הזוג: נרשום גם אותם, כדי שיקבלו תזכורת ויוכלו לעשות צ׳ק־אין בכניסה. משלמים פעם אחת על שניכם.
               </p>
               <Input
                 id="companion-name"
