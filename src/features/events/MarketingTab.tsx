@@ -4,7 +4,7 @@ import { fmtDayLong, fmtTime, ilParts } from '@/lib/dates';
 import { registerUrl } from '@/lib/links';
 import { downloadFile } from '@/lib/csv';
 import type { ReferralLink } from '@/lib/types';
-import { Button, ButtonLink, Checkbox, Input, Notice, Panel, Segmented, Select, cx } from '@/ui/kit';
+import { Button, ButtonLink, Checkbox, IconButton, Input, Notice, Panel, Segmented, Select, cx } from '@/ui/kit';
 import { Tri } from '@/ui/Shapes';
 import { Icon } from '@/ui/Icon';
 import { useConfirm, useCopy, useToast } from '@/ui/feedback';
@@ -16,11 +16,14 @@ import {
 import { ImageError, marketingImageUrl, personImageUrl, useDeleteMarketing, useMarketingFiles, useUploadMarketing, type MarketingFile, type MarketingKind } from './marketingImages';
 import { errorMessage } from '@/lib/errors';
 import { DEVICE_ART, PHOTOS } from './photos';
+import { FLYER_STYLES, flyerDefaults, isFlyerStyle, type FlyerItem, type FlyerText } from './flyers';
 
 const CTA_OPTIONS = ['הירשמו בקישור בביו', 'הירשמו בקישור', 'שמרו לכם מקום בקישור'];
 /** The headline is an action line (the book: up to five words, a verb); the event's name goes in the line above it. */
 const TITLES: Record<string, string> = { friday: 'בואו להמשיך תנועה', bonfire: 'נפגשים סביב המדורה', other: 'בואו להמשיך תנועה' };
 const LAYOUTS: { value: PostLayout; label: string; hint: string }[] = [
+  // the designer's own compositions first (Ori's flyers, December 2026)
+  ...FLYER_STYLES,
   { value: 'photo', label: 'צילום', hint: 'תוכן קצר על צילום' },
   { value: 'shapes', label: 'צורות', hint: 'בלי צילום, הצורות נושאות את המסר' },
   { value: 'program', label: 'תוכנייה', hint: 'הרבה תוכן: מתי, איפה, מה ומי' },
@@ -59,7 +62,8 @@ export function MarketingTab({ event: e, people }: { event: EventWithStats; peop
   const [edits, setEdits] = useState<Partial<PostContent>>({});
   const [theme, setTheme] = useState<PostTheme>('navy');
   // no bundled photographs of people: the default invitation is carried by the brand's shapes (grid type 01)
-  const [layout, setLayout] = useState<PostLayout>('shapes');
+  const [layout, setLayout] = useState<PostLayout>('stripes');
+  const flyer = isFlyerStyle(layout);
   const [format, setFormat] = useState<PostFormat>('portrait');
   const [photoKey, setPhotoKey] = useState<string>(PHOTOS[0].key);
   const [ownPhoto, setOwnPhoto] = useState<string | null>(null);
@@ -77,6 +81,15 @@ export function MarketingTab({ event: e, people }: { event: EventWithStats; peop
   useEffect(() => () => { if (ownPhoto) URL.revokeObjectURL(ownPhoto); }, [ownPhoto]);
   const [withLink, setWithLink] = useState(false);
   const content: PostContent = { ...defaults, ...edits };
+
+  // the lines of the designer's compositions, from the meeting; each one editable before download
+  const flyerBase = useMemo<FlyerText>(() => flyerDefaults({
+    title: e.title, starts_at: e.starts_at, ends_at: e.ends_at, price: e.price, activity: e.activity_name ?? '',
+    instructor: people.instructor?.full_name ?? '', speaker: people.speaker?.full_name ?? '', topic: e.lecture_topic ?? '',
+    siteName: people.site?.name ?? '', address: e.location?.trim() || people.site?.address || '',
+  }), [e, people.instructor, people.speaker, people.site]);
+  const [flyerEdits, setFlyerEdits] = useState<Partial<FlyerText>>({});
+  const flyerText: FlyerText = { ...flyerBase, ...flyerEdits };
 
   // the people layout: the meeting's instructor and speaker, their portraits from the `people` bucket
   const cast = useMemo(() => [
@@ -145,17 +158,17 @@ export function MarketingTab({ event: e, people }: { event: EventWithStats; peop
     return () => { alive = false; };
   }, []);
 
-  const drawKey = JSON.stringify({ drawn, theme, layout, who: postPeople.map((p) => [p.name, p.role, !!p.img]), logos: postLogos.length });
+  const drawKey = JSON.stringify({ drawn, theme, layout, flyer: flyerText, who: postPeople.map((p) => [p.name, p.role, !!p.img]), logos: postLogos.length });
   const latest = useRef({ postPeople, postLogos });
   latest.current = { postPeople, postLogos };
   useEffect(() => {
     if (!fontsReady) return;
     const art = ownPhoto ? DEVICE_ART : (PHOTOS.find((x) => x.key === photoKey) ?? PHOTOS[0]);
-    const c = JSON.parse(drawKey) as { drawn: PostContent; theme: PostTheme; layout: PostLayout };
+    const c = JSON.parse(drawKey) as { drawn: PostContent; theme: PostTheme; layout: PostLayout; flyer: FlyerText };
     const { postPeople: ppl, postLogos: lgs } = latest.current;
     for (const f of FORMATS) {
       const canvas = canvases.current[f.value];
-      if (canvas) drawPost(canvas, c.drawn, f.value, { layout: c.layout, theme: c.theme, photo, art, people: ppl, logos: lgs });
+      if (canvas) drawPost(canvas, c.drawn, f.value, { layout: c.layout, theme: c.theme, photo, art, people: ppl, logos: lgs, flyer: c.flyer });
     }
   }, [fontsReady, drawKey, photo, ownPhoto, photoKey]);
 
@@ -228,7 +241,7 @@ export function MarketingTab({ event: e, people }: { event: EventWithStats; peop
                 ))}
               </div>
             </fieldset>
-            {layout === 'photo' && (
+            {(layout === 'photo' || layout === 'band' || layout === 'schedule') && (
               <fieldset>
                 <legend className="mb-1.5 text-small font-medium">צילום</legend>
                 <div className="grid grid-cols-4 gap-2 sm:grid-cols-7 lg:grid-cols-4 2xl:grid-cols-7">
@@ -294,8 +307,8 @@ export function MarketingTab({ event: e, people }: { event: EventWithStats; peop
             )}
             <LogoPicker library={library.data ?? []} loading={library.isLoading} error={library.error} chosen={logoPaths}
               onToggle={(path, on) => setLogoPaths((x) => (on ? [...x, path] : x.filter((y) => y !== path)))}
-              drawnOn={layout === 'people'} onPeople={() => setLayout('people')} />
-            <fieldset>
+              drawnOn={layout === 'people' || flyer} onPeople={() => setLayout('people')} />
+            {!flyer && <fieldset>
               <legend className="mb-1.5 text-small font-medium">צבע הרקע</legend>
               <div className="flex flex-wrap gap-2">
                 {(['navy', 'beige'] as PostTheme[]).map((t) => (
@@ -305,7 +318,7 @@ export function MarketingTab({ event: e, people }: { event: EventWithStats; peop
                   </Choice>
                 ))}
               </div>
-            </fieldset>
+            </fieldset>}
           </div>
         </Panel>
 
@@ -342,6 +355,10 @@ export function MarketingTab({ event: e, people }: { event: EventWithStats; peop
 
         {/* 2 · text */}
         <Panel title="2 · טקסט" className="min-w-0 lg:col-start-1 lg:row-start-2">
+          {flyer ? (
+            <FlyerFields style={layout} value={flyerText} edited={Object.keys(flyerEdits).length > 0}
+              onChange={(k, v) => setFlyerEdits((x) => ({ ...x, [k]: v }))} onReset={() => setFlyerEdits({})} />
+          ) : (
           <div className="flex flex-col gap-4">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,0.8fr)_minmax(0,1fr)]">
               <Input label="שורה מעל" value={content.kicker} onChange={(x) => set('kicker', x.target.value)} maxLength={40} />
@@ -370,6 +387,7 @@ export function MarketingTab({ event: e, people }: { event: EventWithStats; peop
               <div><Button variant="ghost" size="sm" icon="undo" onClick={() => setEdits({})}>חזרה לפרטי המפגש</Button></div>
             )}
           </div>
+          )}
         </Panel>
 
         {/* 3 · publish, per channel */}
@@ -400,6 +418,58 @@ export function MarketingTab({ event: e, people }: { event: EventWithStats; peop
           </div>
         </Panel>
       </div>
+    </div>
+  );
+}
+
+/** The lines of the designer's compositions (flyers.ts), every one editable; the schedule as rows of time · what · detail. */
+function FlyerFields({ style, value: v, edited, onChange, onReset }: {
+  style: PostLayout; value: FlyerText; edited: boolean;
+  onChange: <K extends keyof FlyerText>(k: K, v: FlyerText[K]) => void; onReset: () => void;
+}) {
+  const setItem = (i: number, patch: Partial<FlyerItem>) => onChange('items', v.items.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <Input label="כותרת (שם המפגש)" value={v.title} onChange={(x) => onChange('title', x.target.value)} maxLength={30} />
+        <Input label="שורת משנה" value={v.tagline} onChange={(x) => onChange('tagline', x.target.value)} maxLength={60} />
+      </div>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <Input label="יום ותאריך" value={v.day} onChange={(x) => onChange('day', x.target.value)} maxLength={24} />
+        <Input label="שעות" ltr value={v.time} onChange={(x) => onChange('time', x.target.value)} maxLength={20} />
+        <Input label="מחיר" hint="ריק: בלי שורת מחיר" value={v.price} onChange={(x) => onChange('price', x.target.value)} maxLength={16} />
+      </div>
+      {style === 'band' && (
+        <>
+          <Input label="ספירה לאחור" hint="מחושב מהתאריך. ריק: בלי השורה" value={v.countdown} onChange={(x) => onChange('countdown', x.target.value)} maxLength={40} />
+          <Input label="מה בבוקר (בעמודה השמאלית)" value={v.summary} onChange={(x) => onChange('summary', x.target.value)} maxLength={90} />
+        </>
+      )}
+      {style === 'stripes' && <Input label="מקום" value={v.place} onChange={(x) => onChange('place', x.target.value)} maxLength={70} />}
+      {style !== 'band' && (
+        <fieldset className="flex flex-col gap-2">
+          <legend className="mb-1 text-small font-medium">לוח הזמנים</legend>
+          {v.items.map((it, i) => (
+            <div key={i} className="grid grid-cols-[5.5rem_minmax(0,1fr)_auto] items-end gap-2 rounded-[var(--radius-control)] border border-edge p-2">
+              <Input label="שעה" ltr value={it.time} onChange={(x) => setItem(i, { time: x.target.value })} maxLength={8} />
+              <Input label="מה" value={it.text} onChange={(x) => setItem(i, { text: x.target.value })} maxLength={60} />
+              <IconButton icon="close" label="הסרת השורה" onClick={() => onChange('items', v.items.filter((_, j) => j !== i))} />
+              <div className="col-span-3">
+                <Input label="פירוט (לא חובה)" value={it.sub} onChange={(x) => setItem(i, { sub: x.target.value })} maxLength={140} />
+              </div>
+            </div>
+          ))}
+          {v.items.length < 5 && (
+            <div><Button size="sm" variant="ghost" icon="plus" onClick={() => onChange('items', [...v.items, { time: '', text: '', sub: '' }])}>הוספת שורה</Button></div>
+          )}
+        </fieldset>
+      )}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <Input label="שורת הדחיפות" value={v.limited} onChange={(x) => onChange('limited', x.target.value)} maxLength={40} />
+        <Input label="איפה נרשמים" value={v.more} onChange={(x) => onChange('more', x.target.value)} maxLength={50} />
+      </div>
+      <Input label="מעל הלוגואים" value={v.partners} onChange={(x) => onChange('partners', x.target.value)} maxLength={20} />
+      {edited && <div><Button variant="ghost" size="sm" icon="undo" onClick={onReset}>חזרה לפרטי המפגש</Button></div>}
     </div>
   );
 }

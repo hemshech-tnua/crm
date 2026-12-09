@@ -12,9 +12,10 @@
 // The zones are measured from the content (no empty holes); both columns end on the bottom margin. Stories keep the
 // logo, the text and the call to action out of Instagram's own bars (SAFE_TOP, SAFE_BOTTOM); shapes may run under them.
 import { LOGO_PATHS } from '@/ui/Logo';
+import { drawFlyer, isFlyerStyle, type FlyerStyle, type FlyerText } from './flyers';
 
 export type PostFormat = 'portrait' | 'square' | 'story';
-export type PostLayout = 'photo' | 'shapes' | 'program' | 'people';
+export type PostLayout = 'photo' | 'shapes' | 'program' | 'people' | FlyerStyle;
 /** navy: navy ground, beige shapes and type · beige: the reverse. The book gives both equal status. */
 export type PostTheme = 'navy' | 'beige';
 
@@ -72,6 +73,8 @@ export type PostDesign = {
    * set, applied by the layouts that read them. Nothing sets it yet.
    */
   tweaks?: Partial<{ titleScale: number; peopleScale: number }>;
+  /** the lines of the designer's compositions (band, schedule, stripes; flyers.ts) */
+  flyer?: FlyerText;
 };
 
 export const POST_SIZE: Record<PostFormat, { w: number; h: number }> = {
@@ -722,6 +725,10 @@ export function drawPost(canvas: HTMLCanvasElement, c: PostContent, format: Post
   ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = f.ground;
   ctx.fillRect(0, 0, f.W, f.H);
+  if (isFlyerStyle(design.layout)) {
+    if (design.flyer) drawFlyer(ctx, f.W, f.H, design.layout, design.flyer, { photo: design.photo, logos: design.logos, titleScale: design.tweaks?.titleScale });
+    return;
+  }
   if (design.layout === 'program') return drawProgram(ctx, c, f);
   if (design.layout === 'people') return drawPeoplePost(ctx, c, f, design.people ?? [], design.logos ?? [], design.tweaks);
   const photo = design.layout === 'photo' ? design.photo : null;
